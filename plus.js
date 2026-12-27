@@ -497,7 +497,6 @@ ${R} .dmm{background:var(--card)!important;color:var(--ink)!important}${R} .dmm.
 ${R} .dmm.me:not(.same)::before{border-top-color:var(--mine)!important}${R} .dmm:not(.me):not(.same)::before{border-top-color:var(--card)!important}
 ${R} .dmrow .mid{border-color:var(--line)!important}
 #dm.dmx-d,#dm.dmx-d footer{background:var(--bg)!important}#dm.dmx-d #dmlist:not(:has(.dmrow)){background:var(--bg)!important}#dm.dmx-d #dmlist:has(.dmrow){background:var(--card)!important}
-#dm.dmx-chat #dmx-theme{display:none!important}
 ${S}{--i:#111b21;--c:#fff;background:var(--c)!important;color-scheme:light}
 :is(#mkbd#mkbd#mkbd.dk dialog.set){--i:#e9eef8;--c:#12213a;color-scheme:dark}
 ${S},${S} *:not(.out,.fb){color:var(--i)!important;-webkit-text-fill-color:currentColor!important}
@@ -537,6 +536,27 @@ ${S} .out{color:#d92d20!important;-webkit-text-fill-color:#d92d20!important}
   document.addEventListener('visibilitychange', () => { hide(document.hidden); if (!document.hidden) stamp(); });
   addEventListener('blur', () => hide(true)); addEventListener('focus', () => hide(false)); dm.addEventListener('pointerdown', () => hide(false), true);
   document.head.insertAdjacentHTML('beforeend', '<style>.dmx-wm{position:fixed;inset:0;pointer-events:none;z-index:40}#dm.dmx-hide :is(#dmlist,#dmtop){filter:blur(14px)}</style>');
+  /* Swipe feedback, visible theme button, readable message menu, rounder bubbles */
+  Object.assign(P, { theme: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 7h5M12 11h8M12 15h7' });
+  tb.innerHTML = svg('theme');
+  let drag, x0, y0;
+  const lst = $('#dmlist'), rest = () => { if (drag) { drag.style.transform = ''; drag.classList.remove('swiping'); } drag = null; };
+  lst.addEventListener('touchstart', e => { drag = e.target.closest('.dmm[data-id]'); x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  lst.addEventListener('touchmove', e => { if (!drag) return; const dx = e.touches[0].clientX - x0, dy = Math.abs(e.touches[0].clientY - y0);
+    if (dy > 40) return rest();
+    if (dx > 8) { drag.classList.add('swiping'); drag.style.transform = `translateX(${Math.min(dx, 90)}px)`; } }, { passive: true });
+  ['touchend', 'touchcancel'].forEach(n => lst.addEventListener(n, rest, { passive: true }));
+  setTimeout(() => document.head.insertAdjacentHTML('beforeend', `<style>
+#dm#dm#dm #dmtop #dmx-theme#dmx-theme{width:36px!important;height:36px!important;border-radius:50%!important;background:#D4A537!important;color:#0B1F3A!important;margin:0 2px}
+#dm .dmm{touch-action:pan-y;transition:transform .15s}#dm .dmm.swiping{transition:none}
+#dm .dmm.swiping::after{content:'↩';position:absolute;left:-34px;top:50%;margin-top:-14px;width:28px;height:28px;line-height:28px;text-align:center;border-radius:50%;background:#1faa59;color:#fff}
+#dm#dm#dm .dmm{border-radius:20px!important;padding:8px 13px 6px!important;box-shadow:0 1px 3px #0000001f!important}
+#dm#dm#dm .dmm.me{border-bottom-right-radius:6px!important}#dm#dm#dm .dmm:not(.me){border-bottom-left-radius:6px!important}
+#dm#dm#dm .dmm::before{display:none}
+#dm#dm#dm #dmsheet{background:var(--card)!important;border-radius:26px 26px 0 0}
+#dm#dm#dm #dmsheet button{background:var(--bg)!important;color:var(--ink)!important;-webkit-text-fill-color:var(--ink)!important;border:1px solid var(--line)!important;border-radius:999px!important;min-height:46px;margin-top:6px}
+#dm#dm#dm #dmsheet>button{text-align:center}
+</style>`), 0);
   setInterval(() => { if (!document.hidden) stamp(); }, 60000);
   decorate();
 })();
