@@ -298,6 +298,34 @@ ${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){backg
   const flag = btn('flag', 'Report member', () => rep.showModal()); voiceCall.before(flag);
   new MutationObserver(() => flag.hidden = voiceCall.hidden).observe(voiceCall, { attributes: true }); flag.hidden = voiceCall.hidden;
   document.head.insertAdjacentHTML('beforeend', '<style>#dmx-rep{width:min(340px,92%);border:0;border-radius:18px;padding:18px;background:#fff;color:#172033}#dmx-rep select{width:100%;padding:11px;font-size:16px}#dmx-rep div{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}#dmx-rep button{padding:10px 16px;border-radius:99px;border:1px solid #c9d1df;background:#fff;color:#172033}#dmx-rep button:last-child{background:#b42318;color:#fff;border:0}</style>');
+  /* Clean chat header: secondary actions live in one menu */
+  const menu = document.createElement('div'); menu.id = 'dmx-menu'; menu.hidden = true;
+  const item = (label, fn) => menu.append(btn(label, label, () => { menu.hidden = true; fn(); }));
+  item('Search', () => $('#dmfind').click());
+  item('Report', () => rep.showModal());
+  item('Block / Unblock', () => $('#dmblock').click());
+  item('Close chat', () => $('#dmx').click());
+  const more = btn('⋮', 'More options', () => menu.hidden = !menu.hidden); more.id = 'dmx-more';
+  $('#dmtop').append(more, menu); dm.addEventListener('click', () => menu.hidden = true);
+  const mode = () => dm.classList.toggle('dmx-chat', !$('#dmback').hidden);
+  new MutationObserver(mode).observe($('#dmback'), { attributes: true }); mode();
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#dm header{border-radius:0!important;padding:calc(8px + env(safe-area-inset-top)) 6px 8px!important}
+#dm #dmtop{display:flex!important;align-items:center;gap:2px!important;position:relative;flex-wrap:nowrap!important}
+#dm #dmwho{flex:1 1 0!important;min-width:0!important;margin-left:8px;text-align:left}
+#dm #dmwho :is(b,small){display:block;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis;writing-mode:horizontal-tb}
+#dm #dmname{font-size:17px}#dm #dmsub{font-size:12.5px;opacity:.85}#dm.dmx-chat #dmsub:empty::after{content:'offline'}
+#dm #dmtop button{flex:0 0 auto!important;width:40px!important;min-width:0!important;height:42px;padding:0!important;background:none!important;border:0!important;color:#fff!important}
+#dm #dmtop #dmback{width:28px!important}#dm #dmface .dmav{width:40px;height:40px}
+#dm.dmx-chat #dmtop :is(#dmfind,#dmblock,#dmx,[title="Report member"]){display:none!important}
+#dm:not(.dmx-chat) #dmx-more{display:none}
+#dm #dmx-menu{position:absolute;top:100%;right:4px;z-index:50;background:#fff;border-radius:10px;box-shadow:0 8px 28px #0005;padding:6px 0;min-width:190px}
+#dm #dmx-menu[hidden]{display:none}#dm #dmtop #dmx-menu button{display:block;width:100%!important;text-align:left;padding:0 18px!important;color:#111b21!important;font-size:15px}
+#dm #dmtop #dmx-more{font-size:24px}
+#dm #dmform textarea{scrollbar-width:none;resize:none}#dm #dmform textarea::-webkit-scrollbar{display:none}
+#dm .dmm{font-size:15px!important;padding:5px 9px 4px!important}#dm .dmm small{font-size:10.5px!important;line-height:1.2}
+#dm .dmm:has(>i){color:#667781!important;font-size:13.5px!important}
+</style>`);
   setInterval(async () => { if (document.hidden || !LS('w17tok', '')) return; try { const j = await mkApi('/mod/me'); if (j.warn) alert('Warning from admin: ' + j.warn); } catch (e) {} }, 60000);
   decorate();
 })();
