@@ -634,42 +634,12 @@ ${S} .out{color:#d92d20!important;-webkit-text-fill-color:#d92d20!important}
   Object.assign(P, { invite: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6' }); invBtn.innerHTML = svg('invite');
   tb.before(invBtn); item('Invite contacts', invite);
   setTimeout(() => document.head.insertAdjacentHTML('beforeend', '<style>#dm#dm#dm #dmtop #dmx-invite#dmx-invite{width:36px!important;color:#fff!important;background:none!important;border:0!important}#dm#dm#dm.dmx-chat #dmtop #dmx-invite#dmx-invite{display:none!important}#dmx-list#dmx-list div{display:flex;align-items:center;gap:6px;border-bottom:1px solid #8884}#dmx-list#dmx-list div b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#dmx-list#dmx-list div button{width:auto;border:1px solid #1faa59;border-radius:99px;padding:7px 12px;margin:6px 0}</style>'), 0);
-  /* AI assistant: a pinned row on the chat list, plus a menu entry inside chats */
+  /* AI assistant: one floating button on the chat list, like Meta AI in WhatsApp */
   const askAI = () => { if (typeof openChat !== 'function') return alert('The assistant is not available right now.'); $('#dmx').click(); openChat('bot'); };
-  const aiRow = () => { const l = $('#dmlist'), had = l.querySelector('.dmx-ai');
-    if (!$('#dmback').hidden) return had?.remove(); if (had) return;
-    const b = btn('', 'Ask the AI assistant', askAI); b.className = 'dmx-ai';
-    b.innerHTML = '<span aria-hidden="true">✦</span><span><b>AI Assistant</b><small>Ask anything about Money Engines</small></span>'; l.prepend(b); };
-  new MutationObserver(aiRow).observe($('#dmlist'), { childList: true }); new MutationObserver(aiRow).observe($('#dmback'), { attributes: true }); aiRow();
-  item('Ask AI Assistant', askAI);
-  setTimeout(() => document.head.insertAdjacentHTML('beforeend', `<style>
-#dm#dm#dm #dmlist .dmx-ai{order:-2;flex:none;display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 14px;border:0;border-bottom:1px solid var(--line)!important;background:var(--card)!important;color:var(--ink)!important}
-#dm .dmx-ai>span:first-child{flex:none;width:52px;height:52px;border-radius:50%;background:#0B1F3A;color:#D4A537!important;display:grid;place-items:center;font-size:24px}
-#dm .dmx-ai b,#dm .dmx-ai small{display:block}#dm .dmx-ai small{color:var(--mut)!important;font-size:13px}
-</style>`), 0);
-  /* Make the assistant obvious in both views */
-  const aiBar = btn('✦ Ask AI Assistant', 'Ask the AI assistant', askAI); aiBar.id = 'dmx-aibar';
-  dm.querySelector('header').after(aiBar);
-  setTimeout(() => document.head.insertAdjacentHTML('beforeend', `<style>
-#dm#dm#dm #dmx-aibar{display:none;flex:none;width:100%;min-height:42px;border:0;background:#D4A537!important;color:#0B1F3A!important;-webkit-text-fill-color:#0B1F3A!important;font-weight:700;font-size:14.5px;cursor:pointer}
-#dm#dm#dm.dmx-chat #dmx-aibar{display:block}
-#dm#dm#dm #dmlist .dmx-ai{background:linear-gradient(90deg,#D4A53740,#D4A53714),var(--card)!important;border-left:5px solid #D4A537!important;min-height:76px}
-#dm#dm#dm #dmlist .dmx-ai b{font-size:16.5px}
-#dm#dm#dm #dmlist .dmx-ai::after{content:'Ask now';margin-left:auto;flex:none;background:#0B1F3A;color:#fff;-webkit-text-fill-color:#fff;border-radius:99px;padding:8px 13px;font-size:13px;font-weight:700}
-#dm .dmx-ai>span:nth-child(2){min-width:0}
-</style>`), 0);
-  /* Branded sparkle for the assistant */
-  let sparks = 0; const spark = (n, id = ++sparks) => `<svg viewBox="0 0 32 32" width="${n}" height="${n}" aria-hidden="true"><defs><linearGradient id="dmxg${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6E3A1"/><stop offset="1" stop-color="#D4A537"/></linearGradient></defs><path fill="url(#dmxg${id})" d="M13 4c1.400 7.600 3.400 9.600 11 11-7.600 1.400-9.600 3.400-11 11-1.400-7.600-3.400-9.600-11-11 7.600-1.400 9.600-3.400 11-11z"/><path fill="#1faa59" d="M25 2c.6 3.200 1.800 4.400 5 5-3.200.6-4.400 1.800-5 5-.6-3.200-1.800-4.400-5-5 3.200-.6 4.400-1.800 5-5z"/></svg>`;
-  aiBar.innerHTML = spark(22) + ' Ask AI Assistant';
-  const brand = () => { const i = dm.querySelector('.dmx-ai>span:first-child'); if (i && !i.querySelector('svg')) i.innerHTML = spark(32); };
-  new MutationObserver(brand).observe($('#dmlist'), { childList: true }); brand();
-  setTimeout(() => document.head.insertAdjacentHTML('beforeend', '<style>#dm#dm#dm #dmx-aibar{background:#0B1F3A!important;color:#F6E3A1!important;-webkit-text-fill-color:#F6E3A1!important;border-bottom:2px solid #D4A537!important}#dm#dm#dm.dmx-chat #dmx-aibar{display:flex;align-items:center;justify-content:center;gap:8px}#dm#dm#dm .dmx-ai>span:first-child{box-shadow:inset 0 0 0 2px #D4A537}</style>'), 0);
-  /* The same symbol on the assistant's own button and window */
-  const mark = () => {
-    const f = document.querySelector('#cfab>span'); if (f && !f.querySelector('.dmx-mark')) f.innerHTML = `<i class="dmx-mark">${spark(32)}</i>`;
-    const h = document.querySelector('#cpn')?.firstElementChild; if (h && !h.querySelector('.dmx-mark')) h.insertAdjacentHTML('afterbegin', `<i class="dmx-mark">${spark(26)}</i>`); };
-  mark(); setInterval(mark, 1500);
-  setTimeout(() => document.head.insertAdjacentHTML('beforeend', '<style>#cfab#cfab{background:#0B1F3A!important;border:2px solid #D4A537!important}.dmx-mark{display:inline-flex;align-items:center;justify-content:center;font-style:normal;margin-right:6px;vertical-align:middle}#cfab .dmx-mark{margin:0}</style>'), 0);
+  const ai = btn('', 'Ask the AI assistant', askAI); ai.id = 'dmx-ai';
+  ai.innerHTML = `<svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path fill="#E9C766" d="M13 4c1.400 7.600 3.400 9.600 11 11-7.600 1.400-9.600 3.400-11 11-1.400-7.600-3.400-9.600-11-11 7.600-1.400 9.600-3.400 11-11z"/><path fill="#1faa59" d="M25 2c.6 3.200 1.800 4.400 5 5-3.200.6-4.400 1.800-5 5-.6-3.200-1.800-4.400-5-5 3.200-.6 4.400-1.800 5-5z"/></svg>`;
+  dm.append(ai);
+  setTimeout(() => document.head.insertAdjacentHTML('beforeend', '<style>#dm#dm#dm #dmx-ai{position:fixed;right:18px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:30;width:56px;height:56px;padding:0;border-radius:50%;border:2px solid #D4A537!important;background:#0B1F3A!important;display:grid;place-items:center;box-shadow:0 6px 18px #0006}#dm#dm#dm.dmx-chat #dmx-ai{display:none}#dm #dmlist:has(.dmrow){padding-bottom:96px!important}</style>'), 0);
   setInterval(() => { if (!document.hidden) stamp(); }, 60000);
   decorate();
 })();
