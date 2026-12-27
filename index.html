@@ -1872,9 +1872,9 @@ const eyes=()=>o.querySelectorAll('.eye').forEach(b=>b.onclick=()=>{const i=b.pa
 const enter=btn=>o.querySelectorAll('input').forEach(i=>i.addEventListener('keydown',e=>{if(e.key==='Enter'&&!btn.disabled)btn.click()}));
 const done=async u=>{if(needsPhone(u)){pGate(u);return}if(SC().api){const g=await gpost('/session',{device:devId()}).catch(()=>({ok:false,msg:'Could not reach the server. Check your connection.'}));if(!g.ok){toast(g.msg||'Blocked');return}}BIO_OK=true;LW('w17u',u.id);LW('w17ref','');const h=location.hash;if(h==='#refer'||/^#ref-/.test(h))location.hash='';const sp=window.Splash.show(2800);sp.ready(()=>{try{SFX.play('coin')}catch(e){}setTimeout(()=>bioOffer(ACC.cur()||u),700)});setTimeout(()=>{o.remove();document.documentElement.classList.remove('locked');mkDest();route()},80)};
 /* ---- LOG IN ---- */
-const login=()=>{const BU=ACC.all()[LS('w17bio','')];o.innerHTML=`<div class='axc'>${top()}<h1>Welcome back</h1><p class='s'>Your journey to financial freedom continues.</p><div class='fld'><label>Phone, email or username</label><input id='li' autocomplete='username' autocapitalize='none' autocorrect='off'></div><div class='fld'><label>Password</label><input id='lp' type='password' autocomplete='current-password'><button class='eye' type='button'>Show</button></div><div class='em' id='le'></div><button class='lnk' id='fg'>Forgot password?</button> <button class='lnk' id='cl2'>Log in with a code</button><div class='sp8'></div><button class='btn gl big' id='go' disabled>Log in</button>${BU&&BU.bio?`<button class='btn big' id='fp' type='button' style='margin-top:10px'>🔐 Log in with fingerprint</button>`:''}${GB}${TR}<p class='axsw'>New to Money Engines? <button class='lnk' id='su'>Create an account</button></p></div>`;
+const login=()=>{const BU=ACC.all()[LS('w17bio','')];o.innerHTML=`<div class='axc'>${top()}<h1>Welcome back</h1><p class='s'>Your journey to financial freedom continues.</p><div class='fld'><label>Phone, email or username</label><input id='li' placeholder='Enter your phone, email or username' autocomplete='username' autocapitalize='none' autocorrect='off'></div><div class='fld'><label>Password</label><input id='lp' type='password' placeholder='Enter your password' autocomplete='current-password'><button class='eye' type='button'>Show</button></div><div class='em' id='le'></div><button class='lnk' id='fg'>Forgot password?</button><div class='sp8'></div><button class='btn gl big' id='go' disabled>Log in</button>${BU&&BU.bio?`<button class='btn big' id='fp' type='button' style='margin-top:10px'>🔐 Log in with fingerprint</button>`:''}${GB}${TR}<p class='axsw'>New to Money Engines? <button class='lnk' id='su'>Create an account</button></p></div>`;
 eyes();/* social sign-in off */const go=$('#go'),ck=()=>go.disabled=!($('#li').value.trim()&&$('#lp').value);$('#li').oninput=$('#lp').oninput=ck;enter(go);
-$('#su').onclick=signup;if($('#gl'))$('#gl').onclick=()=>prov('Google');$('#fg').onclick=forgot;$('#cl2').onclick=codeLogin;if($('#fp'))$('#fp').onclick=async()=>{const e=$('#le');try{if(await bioVerify(BU)){toast('Welcome back, '+BU.name.split(' ')[0]+' 👋');done(BU)}else e.textContent='Fingerprint was not verified.'}catch(x){e.textContent=bioMsg(x)}};
+$('#su').onclick=signup;if($('#gl'))$('#gl').onclick=()=>prov('Google');$('#fg').onclick=forgot;if($('#fp'))$('#fp').onclick=async()=>{const e=$('#le');try{if(await bioVerify(BU)){toast('Welcome back, '+BU.name.split(' ')[0]+' 👋');done(BU)}else e.textContent='Fingerprint was not verified.'}catch(x){e.textContent=bioMsg(x)}};
 go.onclick=async()=>{const e=$('#le'),FA=LS('w17fa',{n:0,t:0});if(Date.now()<FA.t){e.textContent='Too many failed attempts. Try again in '+Math.ceil((FA.t-Date.now())/1e3)+'s.';return}const u=findUser($('#li').value),pw=$('#lp').value;go.disabled=true;go.textContent='Logging in\u2026';const ok=u&&u.pw&&(u.v===2?await kdf(pw,u.salt):await sha(u.salt+pw))===u.pw;
 if(!ok){FA.n++;if(FA.n>=5)FA.t=Date.now()+30000*Math.pow(2,Math.min(FA.n-5,6));LW('w17fa',FA);e.textContent=u&&u.provider?'This account uses '+u.provider+' sign-in. Use the button below.':'Wrong credentials. Check your details and try again.';go.textContent='Log in';ck();return}
 LW('w17fa',{n:0,t:0});if(u.v!==2){u.v=2;u.salt=rid();u.pw=await kdf(pw,u.salt);ACC.put(u)}toast('Welcome back, '+u.name.split(' ')[0]+' \ud83d\udc4b');done(u)}};
@@ -4468,4 +4468,53 @@ document.addEventListener('click',e=>{
 },true);
 })();
 </script>
+<style id="login-v2">
+html .au .axc:has(#li){display:flex;flex-flow:row wrap;align-content:flex-start;column-gap:10px;text-align:center}
+html .au .axc:has(#li)>*{order:0;flex:0 0 100%;min-width:0}
+html .au .axc:has(#li) .sp8{display:none}
+html .au .axc:has(#li) h1{font-size:30px;letter-spacing:-.02em;margin:18px 0 4px;background:linear-gradient(90deg,#fff 30%,#f3dc9a);-webkit-background-clip:text;background-clip:text;color:transparent}
+html .au .axc:has(#li) .s{font-size:14px;margin:0 0 14px}
+html .au .axc:has(#li) .fld{margin:7px 0;text-align:left}
+html .au .axc:has(#li) .fld label{position:static;display:block;margin:0 0 7px 4px;font-size:13px;font-weight:600;color:#cbd8ec}
+html .au .axc:has(#li) .fld input{display:block;height:56px;min-height:56px;padding:0 16px 0 48px;border-radius:16px;font-size:16px;background-color:rgba(255,255,255,.07)}
+html .au .axc:has(#li) #lp{padding-right:84px}
+html .au .axc:has(#li) .fld input::placeholder{font-size:14px;color:rgba(255,255,255,.38)}
+html .au .axc:has(#li) .fld::before{top:auto;bottom:18px;transform:none}
+html .au .axc:has(#li) .fld .eye{top:auto;bottom:10px;transform:none}
+html .au .axc:has(#li) .em:empty{display:none}
+html .au .axc:has(#li) #fg{order:1;flex-basis:auto;margin:0 0 0 auto;min-height:36px;padding:6px 4px;font-size:13px;text-decoration:none}
+html .au .axc:has(#li) #go{order:2;min-height:56px;margin:12px 0 0;border:0;border-radius:16px;font-size:17px;font-weight:800;color:#1b1403;background:linear-gradient(135deg,#ffe7a3,#e9b949 55%,#d99a26);box-shadow:0 12px 28px rgba(233,185,73,.32);opacity:1;filter:none}
+html .au .axc:has(#li) #go:disabled{box-shadow:none;filter:saturate(.75);opacity:.7}
+html .au .axc:has(#li) #fp{order:3;min-height:52px;margin:10px 0 0 !important;border-radius:16px;font-size:15px;font-weight:700;background:rgba(255,255,255,.05);border:1px solid rgba(230,199,119,.35);box-shadow:none;color:#f3dc9a}
+html .au .axc:has(#li) .or{order:4;margin:16px 0 12px}
+html .au .axc:has(#li) .soc{order:5}
+html .au .axc:has(#li) .soc button{width:100%;min-height:52px;border-radius:16px;background:#fff;color:#1f2937;border:0;font-weight:700}
+html .au .axc:has(#li) #a2open{order:6;flex:1 1 0;margin:12px 0 0;min-height:52px;padding:8px 10px;border:1px solid rgba(255,255,255,.12);border-radius:14px;background:rgba(255,255,255,.04);color:#e6c777;font-size:12.5px;line-height:1.3;text-decoration:none}
+html .au .axc:has(#li) #a2open{order:7}
+html .au .axc:has(#li) .tr{order:8}
+html .au .axc:has(#li) .axsw{order:9}
+</style>
+<style id="login-v3">
+html .au:has(#li){background:radial-gradient(90% 45% at 50% -5%,rgba(233,185,73,.24),transparent 70%),radial-gradient(70% 40% at 0% 55%,rgba(59,130,246,.2),transparent 70%),radial-gradient(80% 45% at 100% 100%,rgba(16,185,129,.22),transparent 70%),#050d1c}
+html .au .axc:has(#li){padding-left:22px;padding-right:22px;isolation:isolate}
+html .au .axc:has(#li) .lgm{filter:drop-shadow(0 0 22px rgba(233,185,73,.55))}
+html .au .axc:has(#li) h1{font-size:33px;font-weight:850;margin-top:16px}
+html .au .axc:has(#li) .s{color:#9fb2d0}
+html .au .axc:has(#li) .fld input{border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 8px 22px rgba(0,0,0,.22);transition:border-color .2s,box-shadow .2s,background-color .2s}
+html .au .axc:has(#li) .fld input:focus{border-color:#e9b949;background-color:rgba(255,255,255,.1);box-shadow:0 0 0 4px rgba(233,185,73,.18),0 10px 26px rgba(0,0,0,.3)}
+html .au .axc:has(#li) #go{position:relative;overflow:hidden;letter-spacing:.02em;transition:transform .15s,box-shadow .2s,opacity .2s}
+html .au .axc:has(#li) #go::after{content:"  →"}
+html .au .axc:has(#li) #go:active,html .au .axc:has(#li) #fp:active,html .au .axc:has(#li) .soc button:active{transform:scale(.98)}
+html .au .axc:has(#li) #go:not(:disabled)::before{content:"";position:absolute;top:0;bottom:0;width:40%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);animation:lgsheen 3.2s ease-in-out infinite}
+html .au .axc:has(#li) .soc button{box-shadow:0 10px 24px rgba(0,0,0,.28)}
+html .au .axc:has(#li) #a2open{border-style:dashed;border-color:rgba(230,199,119,.35)}
+html .au .axc:has(#li) .tr{margin-top:18px;padding:14px 8px;border:1px solid rgba(255,255,255,.08);border-radius:18px;background:rgba(255,255,255,.04)}
+html .au .axc:has(#li) .axsw{margin-top:18px;font-size:14px}
+html .au .axc:has(#li) .axsw .lnk{font-weight:800;color:#f3dc9a}
+html .au .axc:has(#li)>*{animation:lgin .5s cubic-bezier(.2,.7,.2,1) backwards}
+html .au .axc:has(#li)>.fld{animation-delay:.08s}html .au .axc:has(#li)>#go,html .au .axc:has(#li)>#fp,html .au .axc:has(#li)>.soc{animation-delay:.16s}
+@keyframes lgin{from{opacity:0;translate:0 14px}}
+@keyframes lgsheen{55%,100%{left:130%}}
+@media(prefers-reduced-motion:reduce){html .au .axc:has(#li)>*,html .au .axc:has(#li) #go::before{animation:none!important}}
+</style>
 </body></html>
