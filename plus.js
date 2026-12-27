@@ -1,5 +1,28 @@
 /* Community fixes + chat files, voice notes and calls. Server requires it; browser loads it after dm.js. */
-if (typeof window === 'undefined') module.exports = ({ app, db, limit, ipOf, me, adm }) => {
+if (typeof window === 'undefined') module.exports = ({ app, db, limit, ipOf, me, adm, key }) => {
+  db.exec('CREATE TABLE IF NOT EXISTS auth2(ckey TEXT PRIMARY KEY,rec TEXT,proof TEXT)');
+  const crypto = require('crypto'), h256 = x => crypto.createHash('sha256').update(x).digest('hex');
+  const bad = (s, msg, code = 400) => s.status(code).json({ ok: false, msg });
+  app.post('/auth2/save', (q, s) => { try {
+    const u = me(q), r = (q.body || {}).user; if (!u || u.blocked) return bad(s, 'Please log in.', 401);
+    if (!r || !r.pw || r.type !== 'phone' || key(r.contact, 'phone') !== u.ckey) return bad(s, 'Nothing to save.');
+    const rec = JSON.stringify({ ...r, pw: undefined }); if (rec.length > 60000) return bad(s, 'Account record too large.');
+    db.prepare('INSERT OR REPLACE INTO auth2 VALUES(?,?,?)').run(u.ckey, rec, h256(r.pw)); s.json({ ok: true });
+  } catch (e) { console.error('auth2', e); bad(s, 'Server error.', 500); } });
+  app.post('/auth2/restore', (q, s) => { try {
+    const b = q.body || {}, k = key(b.contact, 'phone'), pw = String(b.password || '');
+    if (!k || !pw || !limit('a2' + k, 5, 36e5) || !limit('a2ip' + ipOf(q), 15, 36e5)) return bad(s, 'Too many attempts or missing details. Try again later.', 429);
+    const v = db.prepare('SELECT * FROM verified WHERE ckey=?').get(k);
+    if (!v || Date.now() - Object.values(v)[1] > 6e5) return bad(s, 'Verify the SMS code first.');
+    const row = db.prepare('SELECT * FROM auth2 WHERE ckey=?').get(k), acc = db.prepare('SELECT * FROM accounts WHERE ckey=?').get(k);
+    if (!row || !acc) return bad(s, 'This account has not been moved yet. Open the app once on your original browser while logged in.', 404);
+    const rec = JSON.parse(row.rec);
+    const hash = rec.v === 2 ? crypto.pbkdf2Sync(pw, String(rec.salt), 210000, 32, 'sha256').toString('hex') : h256(rec.salt + pw);
+    if (h256(hash) !== row.proof) return bad(s, 'Wrong password.', 401);
+    if (acc.blocked || db.prepare('SELECT 1 FROM mod_state WHERE ckey=? AND removed=1').get(k)) return bad(s, 'This account is blocked. Contact support.', 403);
+    db.prepare('DELETE FROM verified WHERE ckey=?').run(k);
+    s.json({ ok: true, user: { ...rec, pw: hash }, token: acc.tok });
+  } catch (e) { console.error('auth2', e); bad(s, 'Server error.', 500); } });
   db.exec(`CREATE TABLE IF NOT EXISTS mod_state(ckey TEXT PRIMARY KEY,muted INTEGER DEFAULT 0,suspended INTEGER DEFAULT 0,removed INTEGER DEFAULT 0,warn TEXT);
 CREATE TABLE IF NOT EXISTS mod_report(id INTEGER PRIMARY KEY,by_key TEXT,target TEXT,reason TEXT,copy TEXT,at INTEGER,done INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS mod_start(k TEXT,p TEXT,at INTEGER,PRIMARY KEY(k,p))`);
@@ -126,7 +149,33 @@ CREATE TABLE IF NOT EXISTS mod_start(k TEXT,p TEXT,at INTEGER,PRIMARY KEY(k,p))`
     s.set('Cache-Control', 'no-store').json({ ok: true, list, ice });
   });
 };
-else (function start() {
+else (function auth2() {
+  const base = () => ((window.W17_AUTH || {}).api || '').replace(/\/$/, '');
+  const post = async (path, body, tok) => { const j = await (await fetch(base() + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify(body) })).json(); if (!j.ok) throw new Error(j.msg || 'Request failed. Try again.'); return j; };
+  const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+  const save = async () => { const u = read('w17users', {})[read('w17u', '')], tok = read('w17tok', ''); if (!u || !u.pw || !tok) return;
+    const mark = u.id + u.pw; if (read('w17synced', '') === mark) return;
+    try { await post('/auth2/save', { user: u }, tok); localStorage.setItem('w17synced', JSON.stringify(mark)); } catch (e) {} };
+  setInterval(save, 15000); save();
+  const d = document.createElement('dialog'); d.id = 'auth2';
+  d.innerHTML = `<style>#auth2{width:min(360px,92%);border:0;border-radius:20px;padding:20px;background:#fff;color:#111b21}#auth2 input,#auth2 button{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:13px;border-radius:12px;font-size:16px;border:1px solid #c9d1df;background:#fff;color:#111b21}#auth2 .go{background:#0B1F3A;color:#fff;border:0}</style>
+<h3>Restore your account</h3><input name="phone" type="tel" placeholder="Phone number" aria-label="Phone number"><button data-a="send">Send SMS code</button><input name="code" inputmode="numeric" placeholder="SMS code" aria-label="SMS code"><input name="pw" type="password" placeholder="Password" aria-label="Password"><button class="go" data-a="go">Restore and log in</button><button data-a="close">Cancel</button><p aria-live="polite"></p>`;
+  document.body.append(d);
+  d.onclick = async e => { const a = e.target.dataset?.a; if (!a) return; if (a === 'close') return d.close();
+    const val = n => d.querySelector(`[name=${n}]`).value.trim(), say = t => d.querySelector('p').textContent = t;
+    let c = val('phone').replace(/[\s-]/g, ''); if (/^0\d{10}$/.test(c)) c = '+234' + c.slice(1);
+    e.target.disabled = true; say('Please wait…');
+    try {
+      if (a === 'send') { await post('/send-code', { contact: c }); say('Code sent. Enter it with your password.'); }
+      else { if (!d.dataset.ok || d.dataset.ok !== c) { await post('/verify-code', { contact: c, code: val('code') }).catch(() => { throw new Error('That code is wrong or has expired.'); }); d.dataset.ok = c; }
+        const j = await post('/auth2/restore', { contact: c, password: d.querySelector('[name=pw]').value }), all = read('w17users', {});
+        all[j.user.id] = j.user; localStorage.setItem('w17users', JSON.stringify(all)); localStorage.setItem('w17u', JSON.stringify(j.user.id)); localStorage.setItem('w17tok', JSON.stringify(j.token)); location.reload(); }
+    } catch (x) { say(x.message); }
+    e.target.disabled = false; };
+  setInterval(() => { const f = document.getElementById('fg'); if (!f || document.getElementById('a2open')) return;
+    const b = document.createElement('button'); b.type = 'button'; b.id = 'a2open'; b.className = f.className; b.textContent = 'New browser? Restore your account'; b.onclick = () => d.showModal(); f.after(b); }, 700);
+})();
+if (typeof window !== 'undefined') (function start() {
   const dm = document.getElementById('dm');
   if (!dm || typeof mkApi !== 'function') return setTimeout(start, 300);
   const d = '#mkbd.dk .cm dialog.set';
