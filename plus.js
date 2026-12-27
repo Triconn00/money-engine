@@ -260,6 +260,37 @@ ${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){backg
     }
   }
   setInterval(() => { if (!document.hidden || other) poll().catch(() => {}); }, 3000);
+  /* WhatsApp-style composer and chat look */
+  const form = $('#dmform'), box = $('#dmin'), sendBtn = $('#dmsend'), pill = document.createElement('div'); pill.className = 'dmx-pill';
+  pill.append($('#dmmoji'), box, form.querySelector('[title="Attach file"]'), $('#dmcam'));
+  form.prepend(pill); form.append(mic);
+  const swap = () => { const typed = !!box.value.trim(); sendBtn.hidden = !typed; mic.hidden = typed; };
+  box.addEventListener('input', swap); setInterval(swap, 400); swap();
+  const doodle = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90' fill='none' stroke='%23786c5a' stroke-opacity='.13' stroke-width='1.5'%3E%3Cpath d='M10 12h18v12H18l-5 5v-5h-3zM62 10a9 9 0 1 0 .1 0M20 62l6-12 6 12zM58 56q8-10 16 0t-16 16zM45 36h10M50 31v10'/%3E%3C/svg%3E")`;
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#dm,#dm footer{background:#efeae2!important}#dm footer{box-shadow:none!important;border:0!important}
+#dmlist{background:#efeae2 ${doodle}!important;padding-inline:14px!important}
+#dmlist:has(.dmrow){background:#fff!important;padding:0!important;gap:0!important}
+#dm .dmrow{border:0!important;border-radius:0!important;box-shadow:none!important;width:100%;margin:0!important;padding:11px 14px!important;min-height:74px}
+#dm .dmrow .mid{flex:1;min-width:0;border-bottom:1px solid #e9edef;padding-bottom:10px}
+#dm .dmrow .mid :is(b,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#dm .dmrow .mid b{font-size:16px;color:#111b21}#dm .dmrow .mid small{color:#667781;font-size:13.5px}
+#dm .dmrow .dmav{width:52px;height:52px;flex:none}#dm .dmn{background:#1faa59!important;color:#fff!important}
+#dm .dmm{border-radius:8px!important;color:#111b21!important;background:#fff;position:relative;box-shadow:0 1px 1px #0b141a22!important;padding:6px 9px}
+#dm .dmm.me{background:#d9fdd3!important}
+#dm .dmm:not(.same):not(.dmdots)::before{content:'';position:absolute;top:0;left:-7px;border:8px solid transparent;border-top-color:#fff;border-right:0;border-left-width:7px}
+#dm .dmm.me:not(.same)::before{left:auto;right:-7px;border-top-color:#d9fdd3;border-right:7px solid transparent;border-left:0}
+#dm .dmm:not(.same):not(.me){border-top-left-radius:0!important}#dm .dmm.me:not(.same){border-top-right-radius:0!important}
+#dm .dmm small{color:#667781;opacity:1}#dm .dmm .read{color:#1d9bd7}
+#dmlist span.dmday{align-self:center;background:#fff;color:#54656f;border-radius:8px;padding:5px 12px;font-size:12px;box-shadow:0 1px 1px #0002}
+#dmform{align-items:flex-end!important;gap:6px!important}
+#dmform .dmx-pill{flex:1;min-width:0;display:flex;align-items:flex-end;background:#fff;border-radius:24px;padding:2px 6px;box-shadow:0 1px 2px #0002}
+#dm #dmform .dmx-pill textarea{background:transparent!important;border:0!important;outline:0;box-shadow:none;padding:12px 4px!important;font-size:16px}
+#dm #dmform .dmx-pill button{background:none;border:0;min-width:38px;height:46px;color:#54656f}
+#dm #dmform>button{flex:none;width:48px;height:48px;min-width:48px;border:0;border-radius:50%;background:#1faa59!important;color:#fff!important;display:grid;place-items:center}
+#dm #dmform>button[hidden]{display:none}#dm #dmform #dmsend{width:48px;height:48px;min-width:48px;background:#1faa59!important;color:#fff!important}#dm #dmform #dmsend[hidden]{display:none}
+#dmx-rec{background:#fff;border-radius:28px;padding:4px 6px}#dm #dmx-rec button:last-child{background:#1faa59;color:#fff}
+#dm .dmx-voice button,#dm .dmx-voice input{accent-color:#1faa59}#dm .dmx-voice button{background:#1faa59;color:#fff}
+</style>`);
   const rep = document.createElement('dialog'); rep.id = 'dmx-rep'; document.body.append(rep);
   rep.innerHTML = `<h3>Report this member</h3><p>The last 20 messages in this chat will be sent to the admin.</p><select aria-label="Reason"><option>Scam or fraud</option><option>Harassment or threats</option><option>Spam</option><option>Sexual content</option><option>Other</option></select><div></div>`;
   rep.lastChild.append(btn('Cancel', 'Cancel', () => rep.close()), btn('Send report', 'Send report', async () => {
