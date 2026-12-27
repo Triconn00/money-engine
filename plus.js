@@ -1,0 +1,303 @@
+/* Community fixes + chat files, voice notes and calls. Server requires it; browser loads it after dm.js. */
+if (typeof window === 'undefined') module.exports = ({ app, db, limit, ipOf, me, adm }) => {
+  db.exec(`CREATE TABLE IF NOT EXISTS mod_state(ckey TEXT PRIMARY KEY,muted INTEGER DEFAULT 0,suspended INTEGER DEFAULT 0,removed INTEGER DEFAULT 0,warn TEXT);
+CREATE TABLE IF NOT EXISTS mod_report(id INTEGER PRIMARY KEY,by_key TEXT,target TEXT,reason TEXT,copy TEXT,at INTEGER,done INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mod_start(k TEXT,p TEXT,at INTEGER,PRIMARY KEY(k,p))`);
+  const one = (s, ...a) => db.prepare(s).get(...a), run = (s, ...a) => db.prepare(s).run(...a);
+  const who = h => one('SELECT ckey FROM su WHERE handle=?', String(h || ''))?.ckey;
+  const no = (s, msg, code = 403) => s.status(code).json({ ok: false, msg });
+  app.use((q, s, next) => { try {
+    const u = q.headers.authorization && me(q); if (!u) return next();
+    const k = u.ckey, m = one('SELECT * FROM mod_state WHERE ckey=?', k), b = q.body || {}, now = Date.now();
+    if (m && (m.removed || m.suspended > now) && !q.path.startsWith('/mod/')) return no(s, m.removed ? 'This account has been removed.' : 'This account is suspended.');
+    const sending = q.method === 'POST' && ((q.path === '/dm/do' && (b.t || b.img || b.act === 'send')) || q.path === '/dmx/up' || (q.path === '/dmx/call' && b.type === 'offer'));
+    if (!sending) return next();
+    if (m && m.muted > now) return no(s, 'You are muted for now and cannot send messages or call.');
+    const to = who(b.h);
+    if (to && !one('SELECT 1 FROM dm WHERE (a=? AND b=?) OR (a=? AND b=?)', k, to, to, k) && !one('SELECT 1 FROM mod_start WHERE k=? AND p=?', k, to)) {
+      const fresh = now - (one('SELECT at FROM accounts WHERE ckey=?', k)?.at || 0) < 6048e5, max = fresh ? 5 : 20;
+      if (one('SELECT COUNT(*) n FROM mod_start WHERE k=? AND at>?', k, now - 864e5).n >= max) return no(s, `You can start ${max} new chats a day. Try again tomorrow.`, 429);
+      run('INSERT INTO mod_start VALUES(?,?,?)', k, to, now);
+    }
+    next();
+  } catch (e) { console.error('mod', e); next(); } });
+  app.post('/mod/report', (q, s) => {
+    const u = me(q), b = q.body || {}; if (!u) return no(s, 'Please log in.', 401);
+    const k = u.ckey, t = who(b.h); if (!t || t === k || !limit('rep' + k, 10, 864e5)) return no(s, 'Could not send the report.', 400);
+    const copy = db.prepare('SELECT a,t,at FROM dm WHERE ((a=? AND b=?) OR (a=? AND b=?)) AND del=0 ORDER BY id DESC LIMIT 20').all(k, t, t, k)
+      .reverse().map(x => ({ from: x.a === k ? 'reporter' : 'reported', t: x.t, at: x.at }));
+    run('INSERT INTO mod_report(by_key,target,reason,copy,at) VALUES(?,?,?,?,?)', k, t, String(b.reason || '').slice(0, 300), JSON.stringify(copy), Date.now());
+    s.json({ ok: true });
+  });
+  app.get('/mod/me', (q, s) => { const u = me(q); if (!u) return no(s, 'Please log in.', 401);
+    const w = one('SELECT warn FROM mod_state WHERE ckey=?', u.ckey)?.warn; if (w) run('UPDATE mod_state SET warn=NULL WHERE ckey=?', u.ckey); s.json({ ok: true, warn: w || '' }); });
+  app.get('/admin/mod', (q, s) => adm(q, s) && s.json({ ok: true, list: db.prepare('SELECT r.id,r.reason,r.copy,r.at,a.handle target,b.handle reporter FROM mod_report r LEFT JOIN su a ON a.ckey=r.target LEFT JOIN su b ON b.ckey=r.by_key WHERE r.done=0 ORDER BY r.id DESC LIMIT 50').all(),
+    flags: db.prepare('SELECT s.handle, COUNT(*) n FROM mod_start m JOIN su s ON s.ckey=m.k WHERE m.at>? GROUP BY m.k HAVING n>=5 ORDER BY n DESC LIMIT 30').all(Date.now() - 864e5) }));
+  app.post('/admin/mod', (q, s) => { if (!adm(q, s)) return; const { id, h, act, note } = q.body || {};
+    if (act === 'dismiss') { run('UPDATE mod_report SET done=1 WHERE id=?', +id); return s.json({ ok: true }); }
+    const k = who(h); if (!k) return no(s, 'Member not found.', 404);
+    run('INSERT OR IGNORE INTO mod_state(ckey) VALUES(?)', k);
+    const set = { warn: ['warn=?', String(note || 'Please follow the community rules.').slice(0, 300)], mute: ['muted=?', Date.now() + 864e5], suspend: ['suspended=?', Date.now() + 6048e5], remove: ['removed=?', 1] }[act];
+    if (set) run(`UPDATE mod_state SET ${set[0]} WHERE ckey=?`, set[1], k);
+    else if (act === 'restore') run('UPDATE mod_state SET muted=0,suspended=0,removed=0 WHERE ckey=?', k);
+    else return no(s, 'Unknown action.', 400);
+    s.json({ ok: true });
+  });
+  db.exec('CREATE TABLE IF NOT EXISTS dmx_file(id INTEGER PRIMARY KEY,a TEXT,b TEXT,name TEXT,mime TEXT,data BLOB,at INTEGER)');
+  const sig = new Map(), E = process.env;
+  let wp = null;
+  try { if (E.VAPID_PUBLIC && E.VAPID_PRIVATE) { wp = require('web-push'); wp.setVapidDetails(E.VAPID_SUBJECT || 'mailto:support@example.com', E.VAPID_PUBLIC, E.VAPID_PRIVATE); } } catch (e) { console.log('calls: push off'); wp = null; }
+  const notify = (to, body) => { try { const r = wp && get('SELECT sub FROM eng_push WHERE ckey=?', to);
+    if (r) wp.sendNotification(JSON.parse(r.sub), JSON.stringify({ title: 'Money Engines call', body, tag: 'call', url: './' }), { TTL: 40, urgency: 'high' }).catch(() => {}); } catch (e) {} };
+  const get = (s, ...a) => db.prepare(s).get(...a);
+  const route = (m, p, f) => app[m](p, (q, s) => { try {
+    const u = me(q); if (!u || u.blocked) return s.status(401).json({ ok: false, msg: 'Please log in.' });
+    if (!limit('dmx' + ipOf(q), 120, 6e4)) return s.status(429).json({ ok: false, msg: 'Slow down a little.' });
+    f(q, s, u.ckey);
+  } catch (e) { console.error('dmx', e); s.status(500).json({ ok: false, msg: 'Server error.' }); } });
+  const peer = (k, h) => { const p = get('SELECT ckey FROM su WHERE handle=?', String(h || ''));
+    return p && p.ckey !== k && !get('SELECT 1 FROM dm_block WHERE (a=? AND b=?) OR (a=? AND b=?)', k, p.ckey, p.ckey, k) ? p.ckey : null; };
+  route('post', '/dmx/up', (q, s, k) => {
+    const b = q.body || {}, to = peer(k, b.h), data = Buffer.from(String(b.data || ''), 'base64');
+    if (!to || !data.length || data.length > 2e6 || !limit('dmxf' + k, 20, 864e5)) return s.status(400).json({ ok: false, msg: 'Could not send. Files can be up to 2 MB, 20 a day.' });
+    const name = String(b.name || 'file').replace(/[\[\]<>\r\n]/g, '').slice(0, 80), mime = String(b.mime || '').slice(0, 80);
+    const id = db.prepare('INSERT INTO dmx_file(a,b,name,mime,data,at) VALUES(?,?,?,?,?,?)').run(k, to, name, mime, data, Date.now()).lastInsertRowid;
+    db.prepare('INSERT INTO dm(a,b,t,at) VALUES(?,?,?,?)').run(k, to, `📎 ${name} [f:${id}]`, Date.now());
+    s.json({ ok: true });
+  });
+  route('get', '/dmx/file/:id', (q, s, k) => {
+    const f = get('SELECT * FROM dmx_file WHERE id=?', +q.params.id);
+    if (!f || (f.a !== k && f.b !== k) || !get('SELECT 1 FROM dm WHERE a=? AND b=? AND del=0 AND t LIKE ?', f.a, f.b, `%[f:${f.id}]`)) return s.status(404).end();
+    s.set('X-Content-Type-Options', 'nosniff').attachment(f.name).type('application/octet-stream').send(f.data);
+  });
+  route('post', '/dmx/call', (q, s, k) => {
+    const b = q.body || {}, to = peer(k, b.h); if (!to) return s.status(403).json({ ok: false, msg: 'You cannot call this member.' });
+    const u = get('SELECT handle,name FROM su WHERE ckey=?', k);
+    const list = (sig.get(to) || []).filter(x => Date.now() - x.at < 45000);
+    list.push({ h: u.handle, name: u.name, type: b.type, sdp: b.sdp, video: !!b.video, at: Date.now() }); sig.set(to, list.slice(-5));
+    if (b.type === 'offer') notify(to, `${u.name || u.handle} is calling you. Open the app now to answer.`);
+    s.json({ ok: true });
+  });
+  route('get', '/dmx/sig', (q, s, k) => {
+    const list = (sig.get(k) || []).filter(x => Date.now() - x.at < 45000); sig.delete(k);
+    const ice = [{ urls: 'stun:stun.l.google.com:19302' }];
+    if (E.TURN_URL) ice.push({ urls: E.TURN_URL.split(',').map(x => x.trim()), username: E.TURN_USER, credential: E.TURN_PASS });
+    s.set('Cache-Control', 'no-store').json({ ok: true, list, ice });
+  });
+};
+else (function start() {
+  const dm = document.getElementById('dm');
+  if (!dm || typeof mkApi !== 'function') return setTimeout(start, 300);
+  const d = '#mkbd.dk .cm dialog.set';
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#mkbd .cm article:has(details[open]){overflow:visible!important;position:relative;z-index:30;content-visibility:visible!important;contain:none!important}
+#mkbd .cm .acts details{position:relative}
+#mkbd .cm .acts details[open]>:not(summary){display:block}
+#mkbd .cm .acts .dmxmenu{position:absolute;right:0;bottom:100%;z-index:40;width:210px;background:#fff;color:#172033;border:1px solid #c9d1df;border-radius:14px;padding:6px;box-shadow:0 12px 30px #0005}
+#mkbd .cm .acts .dmxmenu button{display:block!important;width:100%!important;font-size:15px!important;text-align:left;padding:11px!important;color:inherit!important}
+#mkbd.dk .cm .acts .dmxmenu{background:#12213a;color:#e8edf6;border-color:#3b4d70}
+${d},${d} :is(b,p,h4,label,summary,.lk,.up,span,small,div){color:#e8edf6!important}
+${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){background:#0b1426!important;color:#fff!important;border:1px solid #5a6c90!important}
+#mkbd .cm dialog.set .out{color:#d92d20!important}
+#mkbd .cm dialog.set :is(details>summary,.up,button.lk:not([data-x])){border:1px solid #8894ab88!important;border-radius:12px!important;padding:10px 12px!important;margin:6px 0;min-height:46px;display:flex;justify-content:space-between!important;cursor:pointer}
+#mkbd .cm dialog.set :is(details>summary,.up,button.lk:not([data-x]))::after{content:'›';font-size:22px;color:#D4A537}
+#mkbd .cm dialog.set details[open]>summary::after{transform:rotate(90deg)}
+#dm .dmav:not(.on)::after{content:'';position:absolute;right:0;bottom:0;width:11px;height:11px;border-radius:50%;background:#98a2b3;border:2px solid #fff}
+#dm #dmsub.live{color:#4ade80;font-weight:700}
+#dmx-call{position:fixed;inset:0;width:100%;height:100%;max-width:100%;max-height:100%;border:0;margin:0;padding:0;background:radial-gradient(circle at top,#1c4a7e,#06101f 70%);color:#fff;text-align:center;overflow:hidden}
+#dmx-call header{position:absolute;top:calc(48px + env(safe-area-inset-top));width:100%;text-shadow:0 1px 4px #000a}
+#dmx-call .face{width:120px;height:120px;margin:0 auto;border-radius:50%;background:#D4A537;color:#0B1F3A;font:700 48px/120px system-ui;box-shadow:0 0 0 12px #D4A53733}
+#dmx-call h2{margin:22px 0 4px}#dmx-call p{margin:0;opacity:.85}
+#dmx-call video{position:absolute;object-fit:cover}#dmx-call .far{inset:0;width:100%;height:100%;opacity:0}#dmx-call .me{display:none}
+#dmx-call.vid .far{opacity:1;object-fit:contain}#dmx-call.vid .me{display:block;right:14px;bottom:150px;width:105px;height:150px;border-radius:16px;z-index:1}#dmx-call.vid .face{display:none}
+#dmx-call nav{position:absolute;bottom:calc(28px + env(safe-area-inset-bottom));width:100%;display:flex;justify-content:space-evenly;z-index:2}
+#dmx-call label{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px}
+#dmx-call button{width:62px;height:62px;border-radius:50%;border:0;background:#ffffff2e;color:#fff;cursor:pointer}
+#dmx-call .lit{background:#fff;color:#06101f}#dmx-call .red{background:#e5263a}#dmx-call .green{background:#1faa59}#dmx-call .red svg{transform:rotate(135deg)}
+#dm{background:#eef1f6!important}#dm header{box-shadow:0 2px 10px #0003}
+#dmlist{background:radial-gradient(#0b1f3a12 1px,transparent 1px) 0 0/18px 18px}
+#dm .dmrow{border-radius:14px!important;box-shadow:0 1px 3px #0b1f3a1f}
+#dm .dmm{border-radius:14px!important;box-shadow:0 1px 2px #0003;font-size:15px;line-height:1.4}
+#dm .dmm.me{background:linear-gradient(135deg,#1b4578,#12325a)!important;border-bottom-right-radius:4px!important}#dm .dmm:not(.me){border-bottom-left-radius:4px!important}
+#dm footer{border-radius:0!important;box-shadow:0 -2px 10px #0b1f3a14}
+#dmform,#dmx-rec{display:flex;align-items:center;gap:2px!important}
+#dmform :is(textarea,input:not([type=file])){flex:1;min-width:0;border-radius:22px!important;background:#f0f2f7!important;color:#172033!important;border:1px solid #d5dbe6!important}
+#dm #dmform button{min-width:36px;padding:0;color:#4a5a75}#dm #dmform #dmsend{min-width:44px;height:44px;border-radius:50%;background:#D4A537;color:#0B1F3A}
+#dmx-rec{gap:10px!important;color:#172033}#dmx-rec span{flex:1;opacity:.6}#dmx-rec i{width:10px;height:10px;border-radius:50%;background:#e5263a;animation:dmxp 1s infinite alternate}@keyframes dmxp{to{opacity:.2}}
+#dm #dmx-rec button:last-child{width:44px;height:44px;border-radius:50%;background:#D4A537;color:#0B1F3A}
+.dmx-voice{display:flex;align-items:center;gap:8px;min-width:210px}#dm .dmx-voice button{width:40px;height:40px;border-radius:50%;background:#D4A537;color:#0B1F3A}
+.dmx-voice input{flex:1;min-width:0;accent-color:#D4A537}.dmx-voice em{font:normal 12px system-ui}
+.dmx-file{display:block;padding:8px 12px!important;border:1px solid #D4A537!important;border-radius:12px}
+</style>`);
+  /* Community "More" menu: wrap its items in a popup */
+  const wrap = () => document.querySelectorAll('.cm .acts details[open]').forEach(x => {
+    if (x.querySelector('.dmxmenu')) return; const m = document.createElement('div'); m.className = 'dmxmenu';
+    m.append(...[...x.children].filter(c => c.tagName !== 'SUMMARY')); x.append(m); });
+  document.addEventListener('toggle', wrap, true);
+
+  const $ = s => dm.querySelector(s), peer = () => window.W17_peer;
+  const api = () => ((window.W17_AUTH || {}).api || '').replace(/\/$/, ''), auth = () => ({ Authorization: 'Bearer ' + LS('w17tok', '') });
+  const P = { phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.200A2 2 0 0 1 4.100 2h3a2 2 0 0 1 2 1.700c.1 1 .4 1.900.7 2.800a2 2 0 0 1-.5 2.100L8.100 9.900a16 16 0 0 0 6 6l1.300-1.300a2 2 0 0 1 2.100-.4c.9.300 1.800.6 2.800.7a2 2 0 0 1 1.700 2z', video: 'M3 6h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM16 10.500 23 7v10l-7-3.500', clip: 'm21.400 11.100-9.200 9.200a6 6 0 0 1-8.500-8.500l9.200-9.200a4 4 0 0 1 5.700 5.700l-9.200 9.200a2 2 0 0 1-2.800-2.800l8.500-8.500', mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3', stop: 'M6 6h12v12H6z', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6', play: 'M6 4v16l14-8z' };
+  const svg = n => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle"><path d="${P[n]}"/></svg>`;
+  const btn = (text, label, fn) => { const b = document.createElement('button'); b.type = 'button'; if (P[text]) b.innerHTML = svg(text); else b.textContent = text; b.title = label; b.setAttribute('aria-label', label); b.onclick = e => { e.stopPropagation(); fn(b); }; return b; };
+  const voiceCall = btn('phone', 'Voice call', () => call(false)), videoCall = btn('video', 'Video call', () => call(true));
+  $('#dmfind').before(voiceCall, videoCall);
+  const pick = document.createElement('input'); pick.type = 'file'; pick.hidden = true;
+  const upload = async (blob, name) => {
+    if (blob.size > 2e6) return alert('Files can be up to 2 MB.');
+    const h = peer(), data = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(blob); });
+    try { await mkApi('/dmx/up', { h, name, mime: blob.type, data }); } catch (e) { alert(mkErr(e)); }
+  };
+  pick.onchange = () => { const f = pick.files[0]; pick.value = ''; if (f) upload(f, f.name); };
+  Object.assign(P, { flag: 'M4 22V4h12l-2 4 2 4H4', screen: 'M3 4h18v12H3zM8 20h8M12 16v4M9 10l3-3 3 3M12 7v6', trash: 'M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6', send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z', pause: 'M8 5v14M16 5v14', flip: 'M20 7h-9a6 6 0 0 0-6 6M17 3l4 4-4 4M4 17h9a6 6 0 0 0 6-6M7 21l-4-4 4-4', micoff: 'M2 2l20 20M9 9v3a3 3 0 0 0 5 2M15 9V5a3 3 0 0 0-6-1M19 10v2a7 7 0 0 1-1 3M5 10v2a7 7 0 0 0 12 5M12 19v3', vidoff: 'M2 2l20 20M10 6h3a2 2 0 0 1 2 2v3l8-4v10M15 15v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2' });
+  const clock = n => Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0');
+  let rec, secs, tick, keep;
+  const bar = document.createElement('div'); bar.id = 'dmx-rec'; bar.hidden = true;
+  const time = document.createElement('b'), stop = ok => { keep = ok; rec?.stop(); };
+  bar.append(btn('trash', 'Cancel recording', () => stop(false)), document.createElement('i'), time, Object.assign(document.createElement('span'), { textContent: 'Recording…' }), btn('send', 'Send voice note', () => stop(true)));
+  $('#dmform').before(bar);
+  const mic = btn('mic', 'Record voice note', async () => {
+    if (rec) return;
+    try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }), parts = []; rec = new MediaRecorder(s);
+      rec.ondataavailable = e => parts.push(e.data);
+      rec.onstop = () => { s.getTracks().forEach(t => t.stop()); clearInterval(tick); bar.hidden = true; $('#dmform').hidden = false; const type = rec.mimeType; rec = null;
+        if (keep) upload(new Blob(parts, { type }), `Voice note ${secs}s.${type.includes('mp4') ? 'm4a' : 'webm'}`); };
+      secs = 0; time.textContent = '0:00'; bar.hidden = false; $('#dmform').hidden = true; rec.start();
+      tick = setInterval(() => { time.textContent = clock(++secs); if (secs >= 120) stop(true); }, 1000);
+    } catch (e) { alert('Allow microphone access to record.'); }
+  });
+  $('#dmform').prepend(btn('clip', 'Attach file', () => pick.click()), mic, pick);
+  const players = new Map();
+  const player = (id, name) => {
+    if (players.has(id)) return players.get(id);
+    const box = document.createElement('span'), line = document.createElement('input'), t = document.createElement('em'), len = +(name.match(/ (\d+)s\./) || [])[1] || 0;
+    box.className = 'dmx-voice'; line.type = 'range'; line.max = 100; line.value = 0; line.setAttribute('aria-label', 'Seek'); t.textContent = clock(len);
+    let au;
+    const b = btn('play', 'Play voice note', async () => {
+      if (!au) { const r = await fetch(api() + '/dmx/file/' + id, { headers: auth() }); if (!r.ok) return alert('Voice note not available.');
+        au = new Audio(URL.createObjectURL(new Blob([await r.blob()], { type: name.endsWith('m4a') ? 'audio/mp4' : 'audio/webm' })));
+        au.ontimeupdate = () => { if (len) line.value = au.currentTime / len * 100; t.textContent = clock(au.currentTime); };
+        au.onplay = () => b.innerHTML = svg('pause'); au.onpause = () => b.innerHTML = svg('play'); au.onended = () => { line.value = 0; t.textContent = clock(len); }; }
+      au.paused ? au.play() : au.pause();
+    });
+    line.oninput = () => { if (au && len) au.currentTime = line.value / 100 * len; };
+    box.append(b, line, t); players.set(id, box); return box;
+  };
+  const decorate = () => {
+    const on = $('#dmsub').textContent === 'online'; $('#dmsub').classList.toggle('live', on);
+    voiceCall.hidden = videoCall.hidden = !peer() || $('#dmback').hidden;
+    dm.querySelectorAll('.dmm').forEach(m => [...m.childNodes].forEach(n => {
+      const x = n.nodeType === 3 && n.textContent.match(/^📎 (.*) \[f:(\d+)\]$/); if (!x) return;
+      if (x[1].startsWith('Voice note')) return n.replaceWith(player(x[2], x[1]));
+      const b = btn('file', 'Download file', async () => {
+        const r = await fetch(api() + '/dmx/file/' + x[2], { headers: auth() }); if (!r.ok) return alert('File not available.');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = x[1]; a.click();
+      }); b.append(' ' + x[1]); b.className = 'dmx-file'; n.replaceWith(b);
+    }));
+  };
+  new MutationObserver(decorate).observe(dm, { childList: true, subtree: true, characterData: true });
+
+  /* Calls (WebRTC) */
+  const ui = document.createElement('dialog'); ui.id = 'dmx-call'; document.body.append(ui);
+  let pc, stream, other, ice = [], timer, ringer, talk, facing = 'user', shared;
+  const send = (type, extra) => mkApi('/dmx/call', { h: other, type, ...extra });
+  const q = s => ui.querySelector(s), quiet = () => { clearInterval(ringer); navigator.vibrate?.(0); };
+  const end = tell => { shared?.stop(); shared = null; if (tell && other) send('end').catch(() => {}); clearTimeout(timer); clearInterval(talk); quiet(); pc?.close(); stream?.getTracks().forEach(t => t.stop()); pc = stream = other = null; ui.close(); };
+  ui.oncancel = e => { e.preventDefault(); end(true); };
+  const ring = () => { let a; try { a = new AudioContext(); } catch (e) { return; }
+    const beep = () => { const o = a.createOscillator(), g = a.createGain(); g.gain.value = .08; o.frequency.value = 440; o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + .8); navigator.vibrate?.([400, 200, 400]); };
+    beep(); ringer = setInterval(beep, 2500); };
+  const round = (icon, label, fn, cls = '') => { const w = document.createElement('label'), b = btn(icon, label, fn); b.className = cls; w.append(b, label); return w; };
+  const controls = video => { const c = q('nav'); c.textContent = '';
+    const toggle = (kind, on, off, label) => round(on, label, b => { const t = stream?.getTracks().find(t => t.kind === kind); if (!t) return; t.enabled = !t.enabled; b.innerHTML = svg(t.enabled ? on : off); b.classList.toggle('lit', !t.enabled); });
+    c.append(toggle('audio', 'mic', 'micoff', 'Mute'));
+    if (video) c.append(toggle('video', 'video', 'vidoff', 'Camera'), round('flip', 'Flip', async () => { if (shared) return alert('Stop sharing first.');
+      try { facing = facing === 'user' ? 'environment' : 'user';
+        const nt = (await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } })).getVideoTracks()[0], old = stream.getVideoTracks()[0];
+        await pc.getSenders().find(x => x.track?.kind === 'video').replaceTrack(nt); old.stop(); stream.removeTrack(old); stream.addTrack(nt); q('.me').srcObject = stream;
+      } catch (e) { alert('Could not switch camera.'); } }));
+    const camera = () => pc?.getSenders().find(x => x.track?.kind === 'video');
+    const unshare = async b => { if (!shared) return; shared.stop(); shared = null; b.classList.remove('lit'); const cam = stream?.getVideoTracks()[0]; if (cam) await camera()?.replaceTrack(cam); };
+    if (video) c.append(round('screen', 'Share', async b => {
+      if (shared) return unshare(b);
+      if (!navigator.mediaDevices.getDisplayMedia) return alert('This browser cannot share the screen. Try Chrome or Edge on a computer.');
+      if (!camera()) return alert('Wait for the call to connect.');
+      try { const t = (await navigator.mediaDevices.getDisplayMedia({ video: true })).getVideoTracks()[0];
+        if (!pc) return t.stop();
+        await camera().replaceTrack(t); shared = t; b.classList.add('lit'); t.onended = () => unshare(b);
+      } catch (e) {}
+    }));
+    c.append(round('phone', 'End', () => end(true), 'red')); };
+  const screen = (name, status, video) => { ui.className = video ? 'vid' : '';
+    ui.innerHTML = `<video class="far" autoplay playsinline></video><video class="me" autoplay playsinline muted></video><header><div class="face"></div><h2></h2><p aria-live="polite"></p></header><nav></nav>`;
+    q('.face').textContent = name.replace('@', '').charAt(0).toUpperCase(); q('h2').textContent = name; q('p').textContent = status; if (!ui.open) ui.showModal(); };
+  async function connect(video) {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: video && { facingMode: facing } });
+    pc = new RTCPeerConnection({ iceServers: ice }); stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    q('.me').srcObject = stream; pc.ontrack = e => q('.far').srcObject = e.streams[0]; controls(video);
+    pc.onconnectionstatechange = () => { if (pc?.connectionState === 'connected') { clearTimeout(timer); quiet(); clearInterval(talk); let n = 0; q('p').textContent = '0:00'; talk = setInterval(() => q('p').textContent = clock(++n), 1000); } if (pc?.connectionState === 'failed') { alert('The call could not connect.'); end(true); } };
+  }
+  async function describe(desc) { await pc.setLocalDescription(desc);
+    await new Promise(r => { if (pc.iceGatheringState === 'complete') return r(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r(); setTimeout(r, 2500); });
+    return pc.localDescription.sdp; }
+  async function call(video) {
+    if (pc || other) return; other = peer(); screen($('#dmname').textContent, 'Calling…', video); controls(video);
+    try { await poll(); await connect(video); await send('offer', { sdp: await describe(await pc.createOffer()), video });
+      timer = setTimeout(() => { alert('No answer.'); end(true); }, 40000);
+    } catch (e) { alert('Could not start the call. Check camera and microphone access.'); end(true); }
+  }
+  async function poll() {
+    if (!LS('w17tok', '')) return;
+    const j = await mkApi('/dmx/sig'); ice = j.ice;
+    for (const s of j.list) {
+      if (s.type === 'offer' && !other) { other = s.h; screen(s.name, s.video ? 'Incoming video call' : 'Incoming voice call', s.video); ring();
+        q('nav').append(round('phone', 'Decline', () => end(true), 'red'), round(s.video ? 'video' : 'phone', 'Accept', async () => { quiet(); clearTimeout(timer); q('p').textContent = 'Connecting…'; q('nav').textContent = '';
+          try { await connect(s.video); await pc.setRemoteDescription({ type: 'offer', sdp: s.sdp }); await send('answer', { sdp: await describe(await pc.createAnswer()) }); }
+          catch (e) { alert('Could not answer the call.'); end(true); } }, 'green'));
+        timer = setTimeout(() => end(false), 40000); }
+      else if (s.h === other && s.type === 'answer' && pc) await pc.setRemoteDescription({ type: 'answer', sdp: s.sdp });
+      else if (s.h === other && s.type === 'end') end(false);
+    }
+  }
+  setInterval(() => { if (!document.hidden || other) poll().catch(() => {}); }, 3000);
+  /* WhatsApp-style composer and chat look */
+  const form = $('#dmform'), box = $('#dmin'), sendBtn = $('#dmsend'), pill = document.createElement('div'); pill.className = 'dmx-pill';
+  pill.append($('#dmmoji'), box, form.querySelector('[title="Attach file"]'), $('#dmcam'));
+  form.prepend(pill); form.append(mic);
+  const swap = () => { const typed = !!box.value.trim(); sendBtn.hidden = !typed; mic.hidden = typed; };
+  box.addEventListener('input', swap); setInterval(swap, 400); swap();
+  const doodle = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90' fill='none' stroke='%23786c5a' stroke-opacity='.13' stroke-width='1.5'%3E%3Cpath d='M10 12h18v12H18l-5 5v-5h-3zM62 10a9 9 0 1 0 .1 0M20 62l6-12 6 12zM58 56q8-10 16 0t-16 16zM45 36h10M50 31v10'/%3E%3C/svg%3E")`;
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#dm,#dm footer{background:#efeae2!important}#dm footer{box-shadow:none!important;border:0!important}
+#dmlist{background:#efeae2 ${doodle}!important;padding-inline:14px!important}
+#dmlist:has(.dmrow){background:#fff!important;padding:0!important;gap:0!important}
+#dm .dmrow{border:0!important;border-radius:0!important;box-shadow:none!important;width:100%;margin:0!important;padding:11px 14px!important;min-height:74px}
+#dm .dmrow .mid{flex:1;min-width:0;border-bottom:1px solid #e9edef;padding-bottom:10px}
+#dm .dmrow .mid :is(b,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#dm .dmrow .mid b{font-size:16px;color:#111b21}#dm .dmrow .mid small{color:#667781;font-size:13.5px}
+#dm .dmrow .dmav{width:52px;height:52px;flex:none}#dm .dmn{background:#1faa59!important;color:#fff!important}
+#dm .dmm{border-radius:8px!important;color:#111b21!important;background:#fff;position:relative;box-shadow:0 1px 1px #0b141a22!important;padding:6px 9px}
+#dm .dmm.me{background:#d9fdd3!important}
+#dm .dmm:not(.same):not(.dmdots)::before{content:'';position:absolute;top:0;left:-7px;border:8px solid transparent;border-top-color:#fff;border-right:0;border-left-width:7px}
+#dm .dmm.me:not(.same)::before{left:auto;right:-7px;border-top-color:#d9fdd3;border-right:7px solid transparent;border-left:0}
+#dm .dmm:not(.same):not(.me){border-top-left-radius:0!important}#dm .dmm.me:not(.same){border-top-right-radius:0!important}
+#dm .dmm small{color:#667781;opacity:1}#dm .dmm .read{color:#1d9bd7}
+#dmlist span.dmday{align-self:center;background:#fff;color:#54656f;border-radius:8px;padding:5px 12px;font-size:12px;box-shadow:0 1px 1px #0002}
+#dmform{align-items:flex-end!important;gap:6px!important}
+#dmform .dmx-pill{flex:1;min-width:0;display:flex;align-items:flex-end;background:#fff;border-radius:24px;padding:2px 6px;box-shadow:0 1px 2px #0002}
+#dm #dmform .dmx-pill textarea{background:transparent!important;border:0!important;outline:0;box-shadow:none;padding:12px 4px!important;font-size:16px}
+#dm #dmform .dmx-pill button{background:none;border:0;min-width:38px;height:46px;color:#54656f}
+#dm #dmform>button{flex:none;width:48px;height:48px;min-width:48px;border:0;border-radius:50%;background:#1faa59!important;color:#fff!important;display:grid;place-items:center}
+#dm #dmform>button[hidden]{display:none}#dm #dmform #dmsend{width:48px;height:48px;min-width:48px;background:#1faa59!important;color:#fff!important}#dm #dmform #dmsend[hidden]{display:none}
+#dmx-rec{background:#fff;border-radius:28px;padding:4px 6px}#dm #dmx-rec button:last-child{background:#1faa59;color:#fff}
+#dm .dmx-voice button,#dm .dmx-voice input{accent-color:#1faa59}#dm .dmx-voice button{background:#1faa59;color:#fff}
+</style>`);
+  const rep = document.createElement('dialog'); rep.id = 'dmx-rep'; document.body.append(rep);
+  rep.innerHTML = `<h3>Report this member</h3><p>The last 20 messages in this chat will be sent to the admin.</p><select aria-label="Reason"><option>Scam or fraud</option><option>Harassment or threats</option><option>Spam</option><option>Sexual content</option><option>Other</option></select><div></div>`;
+  rep.lastChild.append(btn('Cancel', 'Cancel', () => rep.close()), btn('Send report', 'Send report', async () => {
+    try { await mkApi('/mod/report', { h: peer(), reason: rep.querySelector('select').value }); rep.close(); alert('Report sent.'); } catch (e) { alert(mkErr(e)); } }));
+  const flag = btn('flag', 'Report member', () => rep.showModal()); voiceCall.before(flag);
+  new MutationObserver(() => flag.hidden = voiceCall.hidden).observe(voiceCall, { attributes: true }); flag.hidden = voiceCall.hidden;
+  document.head.insertAdjacentHTML('beforeend', '<style>#dmx-rep{width:min(340px,92%);border:0;border-radius:18px;padding:18px;background:#fff;color:#172033}#dmx-rep select{width:100%;padding:11px;font-size:16px}#dmx-rep div{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}#dmx-rep button{padding:10px 16px;border-radius:99px;border:1px solid #c9d1df;background:#fff;color:#172033}#dmx-rep button:last-child{background:#b42318;color:#fff;border:0}</style>');
+  setInterval(async () => { if (document.hidden || !LS('w17tok', '')) return; try { const j = await mkApi('/mod/me'); if (j.warn) alert('Warning from admin: ' + j.warn); } catch (e) {} }, 60000);
+  decorate();
+})();
