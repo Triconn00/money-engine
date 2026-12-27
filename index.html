@@ -2552,20 +2552,31 @@ function mkScript(){const d=D[mkModelNow()],p=MK.sel.wd.length?mkScope(MK.sel.wd
 function mkCardUI(){const el=mkEl('mkcd');if(!el)return;el.innerHTML=`<div class='mkcw'><canvas id='mkcv' width='1080' height='1920' aria-label='Story card preview'></canvas><div><p class='mut'>A 1080×1920 card for WhatsApp Status, Instagram and Facebook stories. People scan the QR code or tap your link.</p><button class='btn gl' id='mkdl'>⬇️ Download card (PNG)</button><div class='mkrow'><small class='mut' id='mkqn'></small></div></div></div>`;
  mkEl('mkdl').onclick=()=>{const cv=mkEl('mkcv');cv.toBlob(b=>{if(!b){toast('Could not make the image');return}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='money-engines-card.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('Card downloaded')},'image/png')};mkCardDraw()}
 const MKLOGO=(()=>{try{const i=new Image();i.onload=()=>{try{mkCardDraw()}catch(e){}};i.src='data:image/svg+xml,'+encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"+document.getElementById('logo').innerHTML+"</svg>");return i}catch(e){return null}})();
-function mkCardDraw(){const cv=mkEl('mkcv');if(!cv)return;const x=cv.getContext('2d'),W=1080,H=1920,d=D[mkModelNow()],s=MK.sel.wd,link=mkLink();
- const g=x.createLinearGradient(0,0,W,H);g.addColorStop(0,'#0B2545');g.addColorStop(.6,'#13406b');g.addColorStop(1,'#1FA971');x.fillStyle=g;x.fillRect(0,0,W,H);
- x.fillStyle='rgba(244,185,66,.18)';x.beginPath();x.arc(W-120,260,320,0,6.3);x.fill();x.beginPath();x.arc(120,H-420,260,0,6.3);x.fill();
- const wrap=(t,px,py,mw,lh)=>{const ws=String(t).split(' ');let l='',y=py;ws.forEach(w=>{const tt=l?l+' '+w:w;if(x.measureText(tt).width>mw&&l){x.fillText(l,px,y);l=w;y+=lh}else l=tt});if(l){x.fillText(l,px,y);y+=lh}return y};
- x.fillStyle='#F4B942';x.font='700 44px system-ui,sans-serif';if(MKLOGO&&MKLOGO.complete&&MKLOGO.naturalWidth)x.drawImage(MKLOGO,80,100,76,76);x.fillText('MONEY ENGINES',178,150);
- x.fillStyle='#fff';x.font='800 86px system-ui,sans-serif';let y=wrap(MKS.kind==='biz'&&MKS.biz.n?MKS.biz.n:(MKS.kind==='model'?d.t:'Find your best side income'),80,330,920,100);
- x.fillStyle='rgba(255,255,255,.9)';x.font='500 46px system-ui,sans-serif';y=wrap(MKS.kind==='biz'?(MKS.biz.o||'Planned with Money Engines'):(MKS.kind==='model'?d.promise:'Answer 6 quick questions and get your top 3 business matches. Free.'),80,y+30,920,60);
- x.fillStyle='#F4B942';x.font='700 44px system-ui,sans-serif';y+=30;['17 practical money models','Naira examples and 30-day plans','Free to start'].forEach(t=>{x.fillText('✓ '+t,80,y);y+=66});
- const q=qrMake(link),S=560,qx=(W-S)/2-0,qy=Math.max(y+40,1000);x.fillStyle='#fff';x.fillRect(qx-30,qy-30,S+60,S+60);
- if(q){const m=S/(q.size+0),cs=Math.floor(S/(q.size+8));const off=Math.floor((S-cs*(q.size))/2);x.fillStyle='#0B2545';for(let r=0;r<q.size;r++)for(let c=0;c<q.size;c++)if(q.mod[r][c])x.fillRect(qx+off+c*cs,qy+off+r*cs,cs,cs)}
- else{x.fillStyle='#0B2545';x.font='600 36px system-ui,sans-serif';x.fillText('Tap the link below',qx+60,qy+S/2)}
- x.fillStyle='#fff';x.font='700 38px system-ui,sans-serif';x.textAlign='center';x.fillText('Scan or tap my link',W/2,qy+S+110);x.font='500 30px system-ui,sans-serif';const lt=link.length>56?link.slice(0,54)+'…':link;x.fillText(lt,W/2,qy+S+160);
- x.fillStyle='#F4B942';x.font='600 34px system-ui,sans-serif';x.fillText(s.length?mkTags(s):'#MoneyEngines',W/2,H-90);x.textAlign='left';
- const n=mkEl('mkqn');if(n)n.textContent=q?'':'Link is long, QR skipped.'}
+function mkCardDraw(){const cv=mkEl('mkcv');if(!cv)return;const x=cv.getContext('2d'),W=1080,H=1920,d=D[mkModelNow()],s=MK.sel.wd,link=mkLink(),biz=MKS.kind==='biz';
+  const F=(z,w)=>`${w} ${z}px Inter,"Segoe UI",system-ui,sans-serif`;
+  const box=(a,b,w,h,r,fill,line,sh)=>{x.save();x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath();if(sh){x.shadowColor='rgba(0,0,0,.4)';x.shadowBlur=70;x.shadowOffsetY=28}x.fillStyle=fill;x.fill();if(line){x.shadowColor='transparent';x.strokeStyle=line;x.lineWidth=2;x.stroke()}x.restore()};
+  const text=(t,a,b,z,w,col,al,max)=>{x.font=F(z,w);x.fillStyle=col;x.textAlign=al||'left';x.fillText(t,a,b,max)};
+  const glow=(a,b,r,col)=>{const g=x.createRadialGradient(a,b,0,a,b,r);g.addColorStop(0,col);g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,W,H)};
+  const fit=(t,z,w,max,n)=>{for(;;z-=4){x.font=F(z,w);const L=[''];String(t).split(/\s+/).forEach(v=>{const c=(L[L.length-1]+' '+v).trim();if(x.measureText(c).width>max&&L[L.length-1])L.push(v);else L[L.length-1]=c});if(L.length<=n||z<=34)return{z,L:L.slice(0,n)}}};
+  const bg=x.createLinearGradient(0,0,W*.4,H);bg.addColorStop(0,'#050b18');bg.addColorStop(.55,'#0a2342');bg.addColorStop(1,'#063b36');x.fillStyle=bg;x.fillRect(0,0,W,H);
+  glow(W,180,760,'rgba(45,212,191,.34)');glow(0,900,640,'rgba(99,102,241,.24)');glow(W,H-260,600,'rgba(244,185,66,.22)');
+  box(72,88,520,104,52,'rgba(255,255,255,.08)','rgba(255,255,255,.18)');
+  if(MKLOGO&&MKLOGO.complete&&MKLOGO.naturalWidth)x.drawImage(MKLOGO,96,104,72,72);
+  text('MONEY ENGINES',188,154,36,800,'#fff','left',380);
+  const t=fit(biz&&MKS.biz.n?MKS.biz.n:(MKS.kind==='model'?d.t:'Find your best side income'),100,800,930,3);
+  let y=228+t.z;t.L.forEach(l=>{text(l,72,y,t.z,800,'#fff','left',936);y+=t.z*1.08});
+  box(76,y-t.z*.55,150,12,6,'#f4b942');y+=62;
+  const p=fit(biz?(MKS.biz.o||'Planned with Money Engines'):(MKS.kind==='model'?d.promise:'Answer 6 quick questions and get your top 3 business matches. Free.'),42,400,930,3);
+  p.L.forEach(l=>{text(l,72,y,p.z,400,'#cbd5e1','left',936);y+=p.z*1.38});
+  y+=14;['17 practical money models','Naira examples and 30-day plans','Free to start'].forEach(v=>{box(72,y,936,66,20,'rgba(255,255,255,.07)','rgba(255,255,255,.12)');box(92,y+13,40,40,20,'#2dd4bf');text('✓',112,y+43,28,800,'#05211d','center');text(v,154,y+44,32,600,'#f8fafc','left',830);y+=80});
+  const top=Math.max(y+24,1080),S=Math.min(460,H-top-300),q=qrMake(link),qy=top+56,qx=(W-S)/2;
+  box(150,top,780,S+244,48,'#fff',null,true);
+  if(q){const cs=Math.floor(S/q.size),off=Math.floor((S-cs*q.size)/2);x.fillStyle='#071a2f';for(let r=0;r<q.size;r++)for(let c=0;c<q.size;c++)if(q.mod[r][c])x.fillRect(qx+off+c*cs,qy+off+r*cs,cs,cs)}
+  else text('Tap the link below',W/2,qy+S/2,36,600,'#0b2545','center');
+  box(320,qy+S+32,440,76,38,'#0f766e');text('SCAN TO JOIN ME',W/2,qy+S+82,32,800,'#fff','center',400);
+  text(link.length>52?link.slice(0,50)+'…':link,W/2,qy+S+154,27,500,'#475569','center',720);
+  text(s.length?mkTags(s):'#MoneyEngines',W/2,H-58,32,600,'#f4b942','center',960);x.textAlign='left';
+  const n=mkEl('mkqn');if(n)n.textContent=q?'':'Link is long, QR skipped.'}
 
 /* ---- progress ---- */
 function mkStatUI(){const el=mkEl('mkst');if(!el)return;const L=mkCons(),sent=L.filter(c=>c.s===1).length,u=typeof ACC!=='undefined'&&ACC.cur(),fr=MK.rs?MK.rs.joined:(u&&u.friends?u.friends.length:0),by={};L.forEach(c=>{if(c.z&&PLC[c.z]){by[c.z]=by[c.z]||[0,0];by[c.z][0]++;if(c.s===1)by[c.z][1]++}});
