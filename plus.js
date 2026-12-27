@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS mod_start(k TEXT,p TEXT,at INTEGER,PRIMARY KEY(k,p))`
     const u = q.headers.authorization && me(q); if (!u) return next();
     const k = u.ckey, m = one('SELECT * FROM mod_state WHERE ckey=?', k), b = q.body || {}, now = Date.now();
     if (m && (m.removed || m.suspended > now) && !q.path.startsWith('/mod/')) return no(s, m.removed ? 'This account has been removed.' : 'This account is suspended.');
-    const sending = q.method === 'POST' && ((q.path === '/dm/do' && (b.t || b.img || b.act === 'send')) || q.path === '/dmx/up' || (q.path === '/dmx/call' && b.type === 'offer'));
+    const sending = q.method === 'POST' && ((q.path === '/dm/do' && (b.t || b.img || b.act === 'send')) || q.path === '/dmx/up' || q.path === '/dmx/forward' || (q.path === '/dmx/timer' && b.secs !== undefined) || (q.path === '/dmx/call' && b.type === 'offer'));
     if (!sending) return next();
     if (m && m.muted > now) return no(s, 'You are muted for now and cannot send messages or call.');
     const to = who(b.h);
@@ -69,6 +69,41 @@ CREATE TABLE IF NOT EXISTS mod_start(k TEXT,p TEXT,at INTEGER,PRIMARY KEY(k,p))`
     const f = get('SELECT * FROM dmx_file WHERE id=?', +q.params.id);
     if (!f || (f.a !== k && f.b !== k) || !get('SELECT 1 FROM dm WHERE a=? AND b=? AND del=0 AND t LIKE ?', f.a, f.b, `%[f:${f.id}]`)) return s.status(404).end();
     s.set('X-Content-Type-Options', 'nosniff').attachment(f.name).type('application/octet-stream').send(f.data);
+  });
+  db.exec('CREATE TABLE IF NOT EXISTS dmx_star(k TEXT,id INTEGER,PRIMARY KEY(k,id))');
+  const mine = (id, k) => get('SELECT * FROM dm WHERE id=? AND (a=? OR b=?) AND del=0', +id, k, k);
+  route('post', '/dmx/forward', (q, s, k) => {
+    const b = q.body || {}, to = peer(k, b.h), m = mine(b.id, k);
+    if (!to || !m || !limit('dmxw' + k, 30, 36e5)) return s.status(400).json({ ok: false, msg: 'Could not forward that message.' });
+    let t = m.t; const x = String(t || '').match(/^📎 .* \[f:(\d+)\]$/);
+    if (x) { const f = get('SELECT * FROM dmx_file WHERE id=? AND a=? AND b=?', +x[1], m.a, m.b);
+      if (!f) return s.status(404).json({ ok: false, msg: 'File not available.' });
+      const id = db.prepare('INSERT INTO dmx_file(a,b,name,mime,data,at) VALUES(?,?,?,?,?,?)').run(k, to, f.name, f.mime, f.data, Date.now()).lastInsertRowid;
+      t = t.replace(/\[f:\d+\]$/, `[f:${id}]`); }
+    db.prepare('INSERT INTO dm(a,b,t,at,img) VALUES(?,?,?,?,?)').run(k, to, t, Date.now(), m.img);
+    s.json({ ok: true });
+  });
+  route('post', '/dmx/star', (q, s, k) => {
+    const id = +(q.body || {}).id; if (!mine(id, k)) return s.status(404).json({ ok: false, msg: 'Message not found.' });
+    const on = !db.prepare('DELETE FROM dmx_star WHERE k=? AND id=?').run(k, id).changes;
+    if (on) db.prepare('INSERT INTO dmx_star VALUES(?,?)').run(k, id);
+    s.json({ ok: true, on });
+  });
+  route('get', '/dmx/stars', (q, s, k) => s.json({ ok: true, list: db.prepare('SELECT m.id,m.t,m.at FROM dmx_star x JOIN dm m ON m.id=x.id WHERE x.k=? AND m.del=0 ORDER BY m.at DESC LIMIT 100').all(k) }));
+  db.exec('CREATE TABLE IF NOT EXISTS dmx_timer(x TEXT,y TEXT,secs INTEGER,since INTEGER,PRIMARY KEY(x,y))');
+  const sweep = () => { try { for (const r of db.prepare('SELECT * FROM dmx_timer').all()) {
+    const a = [r.x, r.y, r.y, r.x, r.since, Date.now() - r.secs * 1000], w = '((a=? AND b=?) OR (a=? AND b=?)) AND at>? AND at<?';
+    db.prepare(`DELETE FROM dmx_file WHERE ${w}`).run(...a); db.prepare(`DELETE FROM dm WHERE ${w}`).run(...a); } } catch (e) { console.error('sweep', e.message); } };
+  setInterval(sweep, 60000).unref();
+  route('post', '/dmx/timer', (q, s, k) => {
+    const b = q.body || {}, to = peer(k, b.h); if (!to) return s.status(403).json({ ok: false, msg: 'Not available for this chat.' });
+    const [x, y] = [k, to].sort(), now = Date.now();
+    if (b.secs === undefined) return s.json({ ok: true, secs: get('SELECT secs FROM dmx_timer WHERE x=? AND y=?', x, y)?.secs || 0 });
+    const secs = [86400, 604800].includes(+b.secs) ? +b.secs : 0; sweep();
+    db.prepare('DELETE FROM dmx_timer WHERE x=? AND y=?').run(x, y);
+    if (secs) db.prepare('INSERT INTO dmx_timer VALUES(?,?,?,?)').run(x, y, secs, now);
+    db.prepare('INSERT INTO dm(a,b,t,at) VALUES(?,?,?,?)').run(k, to, secs ? `⏱ Disappearing messages on: ${secs === 86400 ? '24 hours' : '7 days'}` : '⏱ Disappearing messages off', now);
+    s.json({ ok: true, secs });
   });
   route('post', '/dmx/call', (q, s, k) => {
     const b = q.body || {}, to = peer(k, b.h); if (!to) return s.status(403).json({ ok: false, msg: 'You cannot call this member.' });
@@ -211,11 +246,17 @@ ${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){backg
   const controls = video => { const c = q('nav'); c.textContent = '';
     const toggle = (kind, on, off, label) => round(on, label, b => { const t = stream?.getTracks().find(t => t.kind === kind); if (!t) return; t.enabled = !t.enabled; b.innerHTML = svg(t.enabled ? on : off); b.classList.toggle('lit', !t.enabled); });
     c.append(toggle('audio', 'mic', 'micoff', 'Mute'));
-    if (video) c.append(toggle('video', 'video', 'vidoff', 'Camera'), round('flip', 'Flip', async () => { if (shared) return alert('Stop sharing first.');
-      try { facing = facing === 'user' ? 'environment' : 'user';
-        const nt = (await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } })).getVideoTracks()[0], old = stream.getVideoTracks()[0];
-        await pc.getSenders().find(x => x.track?.kind === 'video').replaceTrack(nt); old.stop(); stream.removeTrack(old); stream.addTrack(nt); q('.me').srcObject = stream;
-      } catch (e) { alert('Could not switch camera.'); } }));
+    if (video) c.append(toggle('video', 'video', 'vidoff', 'Camera'), round('flip', 'Flip', async b => { if (shared) return alert('Stop sharing first.');
+      const old = stream?.getVideoTracks()[0], sender = pc?.getSenders().find(x => x.track?.kind === 'video');
+      if (!old || !sender || b.disabled) return; b.disabled = true;
+      const next = facing === 'user' ? 'environment' : 'user', on = old.enabled;
+      const get = async v => (await navigator.mediaDevices.getUserMedia({ video: v })).getVideoTracks()[0];
+      old.stop(); stream.removeTrack(old);
+      let nt;
+      try { nt = await get({ facingMode: { exact: next } }); facing = next; }
+      catch (e) { try { nt = await get({ facingMode: facing }); } catch (x) {} alert('Could not switch camera.'); }
+      if (nt) { if (!pc) nt.stop(); else { nt.enabled = on; await sender.replaceTrack(nt); stream.addTrack(nt); q('.me').srcObject = stream; q('.me').style.transform = facing === 'user' ? 'scaleX(-1)' : ''; } }
+      b.disabled = false; }));
     const camera = () => pc?.getSenders().find(x => x.track?.kind === 'video');
     const unshare = async b => { if (!shared) return; shared.stop(); shared = null; b.classList.remove('lit'); const cam = stream?.getVideoTracks()[0]; if (cam) await camera()?.replaceTrack(cam); };
     if (video) c.append(round('screen', 'Share', async b => {
@@ -234,7 +275,7 @@ ${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){backg
   async function connect(video) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: video && { facingMode: facing } });
     pc = new RTCPeerConnection({ iceServers: ice }); stream.getTracks().forEach(t => pc.addTrack(t, stream));
-    q('.me').srcObject = stream; pc.ontrack = e => q('.far').srcObject = e.streams[0]; controls(video);
+    q('.me').srcObject = stream; q('.me').style.transform = facing === 'user' ? 'scaleX(-1)' : ''; pc.ontrack = e => q('.far').srcObject = e.streams[0]; controls(video);
     pc.onconnectionstatechange = () => { if (pc?.connectionState === 'connected') { clearTimeout(timer); quiet(); clearInterval(talk); let n = 0; q('p').textContent = '0:00'; talk = setInterval(() => q('p').textContent = clock(++n), 1000); } if (pc?.connectionState === 'failed') { alert('The call could not connect.'); end(true); } };
   }
   async function describe(desc) { await pc.setLocalDescription(desc);
@@ -250,7 +291,7 @@ ${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){backg
     if (!LS('w17tok', '')) return;
     const j = await mkApi('/dmx/sig'); ice = j.ice;
     for (const s of j.list) {
-      if (s.type === 'offer' && !other) { other = s.h; screen(s.name, s.video ? 'Incoming video call' : 'Incoming voice call', s.video); ring();
+      if (s.type === 'offer' && !other) { other = s.h; screen(s.name, s.video ? 'Incoming video call' : 'Incoming voice call', s.video); if (!(localStorage.dmx_mute || '').includes(`"${s.h}"`)) ring();
         q('nav').append(round('phone', 'Decline', () => end(true), 'red'), round(s.video ? 'video' : 'phone', 'Accept', async () => { quiet(); clearTimeout(timer); q('p').textContent = 'Connecting…'; q('nav').textContent = '';
           try { await connect(s.video); await pc.setRemoteDescription({ type: 'offer', sdp: s.sdp }); await send('answer', { sdp: await describe(await pc.createAnswer()) }); }
           catch (e) { alert('Could not answer the call.'); end(true); } }, 'green'));
@@ -326,6 +367,101 @@ ${d},${d} .sh{background:#12213a!important}${d} :is(input,textarea,select){backg
 #dm .dmm{font-size:15px!important;padding:5px 9px 4px!important}#dm .dmm small{font-size:10.5px!important;line-height:1.2}
 #dm .dmm:has(>i){color:#667781!important;font-size:13.5px!important}
 </style>`);
+  /* Full emoji picker, built from Unicode ranges */
+  const range = (...r) => { const out = []; for (let i = 0; i < r.length; i += 2) for (let c = r[i]; c <= r[i + 1]; c++) { const e = String.fromCodePoint(c); if (/\p{Emoji_Presentation}/u.test(e)) out.push(e); } return out; };
+  const flags = 'NG GH KE ZA EG CM CI SN TZ UG RW ET MA DZ US GB CA IE FR DE IT ES PT NL BE CH SE NO DK PL RU UA TR SA AE QA IL IN PK BD CN JP KR ID MY SG PH TH VN AU NZ BR AR MX CO CL PE JM'.split(' ').map(c => String.fromCodePoint(...[...c].map(x => 127397 + x.charCodeAt())));
+  const groups = {
+    '😀': [...range(0x1F600, 0x1F64F, 0x1F910, 0x1F92F, 0x1F970, 0x1F97A, 0x1FAE0, 0x1FAE8), '☺️'],
+    '👍': [...range(0x1F440, 0x1F487, 0x1F48B, 0x1F48F, 0x1F4AA, 0x1F4AA, 0x1F90C, 0x1F90F, 0x1F918, 0x1F91F, 0x1F930, 0x1F93E, 0x1F9B5, 0x1F9DF, 0x1FAF0, 0x1FAF8), '✌️', '☝️', '✍️'],
+    '❤️': ['❤️', ...range(0x1F48C, 0x1F48E, 0x1F490, 0x1F49F, 0x1F9E1, 0x1F9E1, 0x1F90D, 0x1F90E, 0x2728, 0x2728)],
+    '🐶': range(0x1F400, 0x1F43F, 0x1F330, 0x1F344, 0x1F980, 0x1F9AE, 0x1F300, 0x1F320),
+    '🍔': range(0x1F345, 0x1F37F, 0x1F950, 0x1F96F, 0x1F9C0, 0x1F9CB, 0x1FAD0, 0x1FAD9),
+    '⚽': range(0x26BD, 0x26BE, 0x1F380, 0x1F3CF, 0x1F3D0, 0x1F3F0, 0x1F680, 0x1F6C5),
+    '💡': range(0x1F4A0, 0x1F4FF, 0x1F500, 0x1F53D, 0x2705, 0x2757, 0x1F9E2, 0x1F9FF),
+    '🏳️': flags
+  };
+  const emo = $('#dmemo'), tabs = document.createElement('div'), grid = document.createElement('div');
+  tabs.className = 'dmx-tabs'; grid.className = 'dmx-grid';
+  const cell = e => { const b = document.createElement('button'); b.type = 'button'; b.dataset.emo = b.textContent = e; return b; };
+  const recent = () => { try { return JSON.parse(localStorage.dmxr || '[]'); } catch (x) { return []; } };
+  const show = k => { grid.replaceChildren(...(k === '🕘' ? recent() : groups[k]).map(cell)); grid.scrollTop = 0; [...tabs.children].forEach(t => t.classList.toggle('on', t.title === k)); };
+  ['🕘', ...Object.keys(groups)].forEach(k => { const t = btn(k, k, () => show(k)); tabs.append(t); });
+  grid.addEventListener('click', e => { const v = e.target.dataset.emo; if (v) try { localStorage.dmxr = JSON.stringify([v, ...recent().filter(x => x !== v)].slice(0, 32)); } catch (x) {} });
+  emo.replaceChildren(tabs, grid); show('😀');
+
+  const down = btn('⌄', 'Go to latest message', () => list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' })), list = $('#dmlist');
+  down.id = 'dmx-down'; down.hidden = true; $('footer').append(down);
+  list.addEventListener('scroll', () => down.hidden = !$('#dmback') || $('#dmback').hidden || list.scrollHeight - list.scrollTop - list.clientHeight < 250);
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#dm footer{position:relative}
+#dm #dmemo:not([hidden]){display:flex!important;flex-direction:column;background:#fff;border-radius:16px;margin:0 0 8px;padding:0;overflow:hidden;max-height:none}
+#dm .dmx-tabs{display:flex;border-bottom:1px solid #e9edef}#dm #dmemo .dmx-tabs button{flex:1;padding:8px 0;font-size:20px;background:none;border:0;border-bottom:3px solid transparent}#dm #dmemo .dmx-tabs button.on{border-bottom-color:#1faa59}
+#dm .dmx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));align-content:start;height:min(240px,34vh);overflow-y:auto}
+#dm #dmemo .dmx-grid button{height:44px;font-size:27px;background:none;border:0;padding:0}
+#dm #dmx-down{position:absolute;right:14px;bottom:calc(100% + 8px);width:40px;height:40px;border-radius:50%;border:0;background:#fff;color:#54656f;font-size:22px;box-shadow:0 2px 8px #0004}#dm #dmx-down[hidden]{display:none}
+#dm .dmx-voice input{appearance:none;height:4px;border-radius:2px;background:#b7c9b2}#dm .dmx-voice input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:#1faa59}
+</style>`);
+  /* Forward and starred messages */
+  const sheet = document.createElement('dialog'); sheet.id = 'dmx-list'; document.body.append(sheet);
+  const open = (title, items) => { sheet.textContent = ''; const h = document.createElement('h3'); h.textContent = title;
+    sheet.append(h, ...items, btn('Close', 'Close', () => sheet.close())); if (!sheet.open) sheet.showModal(); };
+  const stars = async () => { try { const j = await mkApi('/dmx/stars');
+    open(j.list.length ? 'Starred messages' : 'No starred messages yet', j.list.map(m => {
+      const text = (m.t || 'Photo').replace(/ \[f:\d+\]$/, '');
+      return btn(`★ ${text.slice(0, 140)} · ${new Date(m.at).toLocaleDateString()}`, 'Remove star', async () => { await mkApi('/dmx/star', { id: m.id }); stars(); });
+    })); } catch (e) { alert(mkErr(e)); } };
+  const forward = async id => { try { const j = await mkApi('/dm/inbox');
+    open('Forward to', j.chats.map(c => btn(c.name, c.name, async () => { try { await mkApi('/dmx/forward', { id, h: c.h }); sheet.close(); alert('Forwarded to ' + c.name); } catch (e) { alert(mkErr(e)); } })));
+  } catch (e) { alert(mkErr(e)); } };
+  let picked;
+  dm.addEventListener('click', e => { const m = e.target.closest('.dmm'); if (m) picked = m.dataset.id; }, true);
+  dm.addEventListener('contextmenu', e => { const m = e.target.closest('.dmm'); if (m) picked = m.dataset.id; }, true);
+  dm.addEventListener('keydown', e => { const m = e.target.closest('.dmm'); if (m) picked = m.dataset.id; }, true);
+  dm.addEventListener('touchstart', e => { const m = e.target.closest('.dmm'); if (m) picked = m.dataset.id; }, { capture: true, passive: true });
+  new MutationObserver(() => {
+    const r = dm.querySelector('[data-act="reply"]'); if (!r || r.parentElement.querySelector('.dmx-act')) return;
+    const id = picked, close = () => r.parentElement.querySelector('[data-act="close"]')?.click(); if (!id) return;
+    const f = btn('Forward', 'Forward', () => { close(); forward(id); });
+    const s = btn('Star / Unstar', 'Star or unstar', async () => { close(); try { const j = await mkApi('/dmx/star', { id }); alert(j.on ? 'Message starred.' : 'Star removed.'); } catch (e) { alert(mkErr(e)); } });
+    f.className = s.className = 'dmx-act'; r.after(f, s);
+  }).observe(dm, { childList: true, subtree: true });
+  item('Starred messages', stars);
+  document.head.insertAdjacentHTML('beforeend', '<style>#dmx-list{width:min(360px,92%);max-height:75vh;border:0;border-radius:18px;padding:16px;background:#fff;color:#111b21}#dmx-list h3{margin:0 0 8px}#dmx-list button{display:block;width:100%;text-align:left;padding:13px 4px;border:0;border-bottom:1px solid #e9edef;background:none;color:#111b21;font-size:15px}#dmx-list button:last-child{text-align:center;color:#1faa59;font-weight:700;border:0}</style>');
+  /* Fine, subtle chat wallpaper */
+  const art = ['M2 3h16v10H9l-4 4v-4H2z', 'M10 2a8 8 0 1 0 .1 0M10 6v8M12.500 7.500h-4v2.500h3v2.500h-4', 'M2 16l5-6 4 3 7-9M13 4h5v5', 'M10 2l2.400 5 5.600.7-4 3.800 1 5.500-5-2.800-5 2.800 1-5.500-4-3.800 5.600-.7z', 'M3 6h14v11H3zM3 6l10-3v3M13 11h4', 'M10 17S2 12 2 7a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 5-8 10-8 10z', 'M7 14h6M8 17h4M10 2a5 5 0 0 1 3 9v3H7v-3a5 5 0 0 1 3-9z', 'M2 9l16-7-5 16-3-6z', 'M3 4h6l1 2 1-2h6v13h-6l-1 1-1-1H3zM10 6v11'];
+  const spots = [[8,10,-12],[58,4,10],[108,16,-6],[160,6,14],[30,52,8],[84,58,-15],[136,50,6],[180,62,-10],[6,104,14],[56,98,-8],[108,108,12],[158,100,-14],[30,148,-6],[82,152,10],[134,146,-12],[178,158,8],[58,182,6],[152,184,-8]];
+  const tile = `<svg xmlns="http://www.w3.org/2000/svg" width="208" height="208" fill="none" stroke="#8a7d6a" stroke-opacity=".17" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${spots.map(([x, y, r], i) => `<path transform="translate(${x} ${y}) rotate(${r} 10 10)" d="${art[i % art.length]}"/>`).join('')}</svg>`;
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#dm,#dm footer{background:#efeae2!important}
+#dmlist:not(:has(.dmrow)){background:url("data:image/svg+xml,${encodeURIComponent(tile)}") 0 0/208px 208px,linear-gradient(#efeae2,#efeae2)!important}
+</style>`);
+  /* Pin, mute, archive, location, disappearing messages */
+  const saved = key => { try { return JSON.parse(localStorage['dmx_' + key] || '[]'); } catch (x) { return []; } };
+  let showArchived = false;
+  const arrange = () => { const l = $('#dmlist'), pins = saved('pin'), mutes = saved('mute'), arch = saved('arch'); let hidden = 0;
+    l.querySelectorAll('.dmrow').forEach(r => { const h = r.dataset.open, away = arch.includes(h); if (away) hidden++;
+      r.style.order = pins.includes(h) ? -1 : 0; r.style.display = away !== showArchived ? 'none' : ''; r.classList.toggle('pinned', pins.includes(h)); r.classList.toggle('muted', mutes.includes(h)); });
+    let a = l.querySelector('.dmx-arch'); if ((!hidden && !showArchived) || !l.querySelector('.dmrow')) return a?.remove();
+    const text = showArchived ? 'Back to chats' : `Archived (${hidden})`;
+    if (!a) { a = btn('', 'Archived chats', () => { showArchived = !showArchived; arrange(); }); a.className = 'dmx-arch'; l.append(a); }
+    if (a.textContent !== text) a.textContent = text; };
+  new MutationObserver(arrange).observe($('#dmlist'), { childList: true });
+  const flip = (key, on, off) => () => { const h = peer(), v = saved(key), had = v.includes(h);
+    localStorage['dmx_' + key] = JSON.stringify(had ? v.filter(x => x !== h) : [...v, h]); arrange(); alert(had ? off : on); };
+  item('Pin / Unpin', flip('pin', 'Chat pinned.', 'Chat unpinned.'));
+  item('Mute / Unmute', flip('mute', 'Chat muted.', 'Chat unmuted.'));
+  item('Archive / Unarchive', flip('arch', 'Chat archived.', 'Chat restored.'));
+  item('Send my location', () => { const h = peer();
+    if (!navigator.geolocation) return alert('Location is not available on this device.');
+    navigator.geolocation.getCurrentPosition(async p => { if (!confirm('Send your current location to this member?')) return;
+      try { await mkApi('/dm/do', { h, t: `📍 My location: https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}` }); } catch (e) { alert(mkErr(e)); } },
+      () => alert('Allow location access to share it.'), { enableHighAccuracy: true, timeout: 15000 }); });
+  item('Disappearing messages', async () => { const h = peer(); try { const now = (await mkApi('/dmx/timer', { h })).secs;
+    open('Disappearing messages', [[0, 'Off'], [86400, '24 hours'], [604800, '7 days']].map(([secs, label]) => btn((secs === now ? '● ' : '○ ') + label, label, async () => {
+      try { await mkApi('/dmx/timer', { h, secs }); sheet.close(); } catch (e) { alert(mkErr(e)); } })));
+  } catch (e) { alert(mkErr(e)); } });
+  arrange();
+  document.head.insertAdjacentHTML('beforeend', '<style>#dmlist:has(.dmrow){display:flex;flex-direction:column}#dm .dmrow{flex:none}#dm .dmrow.pinned .end::after{content:"📌";font-size:12px}#dm .dmrow.muted .end::before{content:"🔕";font-size:12px}#dm .dmrow.muted .dmn{background:#98a2b3!important}#dm .dmx-arch{order:2;padding:14px;border:0;background:none;color:#1faa59;font-weight:700}#dmx-menu{max-height:65vh;overflow-y:auto}</style>');
   setInterval(async () => { if (document.hidden || !LS('w17tok', '')) return; try { const j = await mkApi('/mod/me'); if (j.warn) alert('Warning from admin: ' + j.warn); } catch (e) {} }, 60000);
   decorate();
 })();
