@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS mod_start(k TEXT,p TEXT,at INTEGER,PRIMARY KEY(k,p))`
   route('get', '/dmx/sig', (q, s, k) => {
     const list = (sig.get(k) || []).filter(x => Date.now() - x.at < 45000); sig.delete(k);
     const ice = [{ urls: 'stun:stun.l.google.com:19302' }];
-    if (E.TURN_URL) ice.push({ urls: E.TURN_URL.split(',').map(x => x.trim()), username: E.TURN_USER, credential: E.TURN_PASS });
+    if (E.TURN_URL) ice.push({ urls: E.TURN_URL.split(',').map(x => x.trim()).filter(Boolean), username: E.TURN_USER, credential: E.TURN_PASS });
     s.set('Cache-Control', 'no-store').json({ ok: true, list, ice });
   });
 };
