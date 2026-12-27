@@ -225,7 +225,7 @@ else (function start() {
     else $('#dmsheet').hidden = true;
   };
   $('#dmlist').addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  $('#dmlist').addEventListener('touchend', e => { const c = e.changedTouches[0], m = e.target.closest('.dmm'); if (m?.dataset.id && c.clientX - sx > 70 && Math.abs(c.clientY - sy) < 40) { const x = data.msgs.find(y => y.id === +m.dataset.id); if (x && !x.del) startReply(x); } }, { passive: true });
+  $('#dmlist').addEventListener('touchend', e => { const c = e.changedTouches[0], m = e.target.closest('.dmm'); if (m?.dataset.id && Math.abs(c.clientX - sx) > 70 && Math.abs(c.clientY - sy) < 40) { const x = data.msgs.find(y => y.id === +m.dataset.id); if (x && !x.del) startReply(x); } }, { passive: true });
   $('#dmform').onsubmit = async e => {
     e.preventDefault(); const i = $('#dmin'), t = i.value.trim(); if (!t || !data) return;
     if (edit) { if (await send({ act: 'edit', id: edit, t })) { edit = 0; i.value = ''; i.style.height = ''; note(''); } return; }

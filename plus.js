@@ -544,12 +544,13 @@ ${S} .out{color:#d92d20!important;-webkit-text-fill-color:#d92d20!important}
   lst.addEventListener('touchstart', e => { drag = e.target.closest('.dmm[data-id]'); x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   lst.addEventListener('touchmove', e => { if (!drag) return; const dx = e.touches[0].clientX - x0, dy = Math.abs(e.touches[0].clientY - y0);
     if (dy > 40) return rest();
-    if (dx > 8) { drag.classList.add('swiping'); drag.style.transform = `translateX(${Math.min(dx, 90)}px)`; } }, { passive: true });
+    if (Math.abs(dx) > 8) { drag.classList.add('swiping'); drag.classList.toggle('left', dx < 0); drag.style.transform = `translateX(${Math.max(-90, Math.min(dx, 90))}px)`; } }, { passive: true });
   ['touchend', 'touchcancel'].forEach(n => lst.addEventListener(n, rest, { passive: true }));
   setTimeout(() => document.head.insertAdjacentHTML('beforeend', `<style>
-#dm#dm#dm #dmtop #dmx-theme#dmx-theme{width:36px!important;height:36px!important;border-radius:50%!important;background:#D4A537!important;color:#0B1F3A!important;margin:0 2px}
+#dm#dm#dm #dmtop #dmx-theme#dmx-theme{width:36px!important;height:36px!important;border:0!important;box-shadow:none!important;outline-offset:2px;background:none!important;color:#fff!important;margin:0 2px}
 #dm .dmm{touch-action:pan-y;transition:transform .15s}#dm .dmm.swiping{transition:none}
 #dm .dmm.swiping::after{content:'↩';position:absolute;left:-34px;top:50%;margin-top:-14px;width:28px;height:28px;line-height:28px;text-align:center;border-radius:50%;background:#1faa59;color:#fff}
+#dm .dmm.swiping.left::after{left:auto;right:-34px}
 #dm#dm#dm .dmm{border-radius:20px!important;padding:8px 13px 6px!important;box-shadow:0 1px 3px #0000001f!important}
 #dm#dm#dm .dmm.me{border-bottom-right-radius:6px!important}#dm#dm#dm .dmm:not(.me){border-bottom-left-radius:6px!important}
 #dm#dm#dm .dmm::before{display:none}
